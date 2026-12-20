@@ -1,0 +1,48 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+public
+frontend/dist
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# caches
+.eslintcache
+.cache
+data/
+mapping-overrides*.json
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# VS Code and Helix editor settings
+.vscode
+.helix
+
+# Finder (MacOS) folder config
+.DS_Store
+
+# Local configuration and secrets
+config.toml
+
+# Exports
+*.xml

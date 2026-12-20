@@ -1,0 +1,124 @@
+<div class="stats-grid">
+  @let s = summary();
+  @let sel = selectedFilter();
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'all'"
+    [attr.aria-pressed]="sel === 'all'"
+    aria-label="Filter by all shows"
+    (click)="selectFilter.emit('all')"
+    (keydown.enter)="selectFilter.emit('all')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('all')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">Total Anime Shows</div>
+      <div class="stat-val">{{ s?.totalShows ?? '...' }}</div>
+      <div class="stat-sub">{{ s?.totalEpisodes ?? 0 }} total episodes</div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'unmapped'"
+    [attr.aria-pressed]="sel === 'unmapped'"
+    aria-label="Filter by missing AniList shows"
+    (click)="selectFilter.emit('unmapped')"
+    (keydown.enter)="selectFilter.emit('unmapped')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('unmapped')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">Missing AniList</div>
+      <div class="stat-val stat-val-danger">{{ s?.unmappedEpisodes ?? '...' }}</div>
+      <div class="stat-sub">Episodes unmapped</div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'overrides'"
+    [attr.aria-pressed]="sel === 'overrides'"
+    aria-label="Filter by custom overrides"
+    (click)="selectFilter.emit('overrides')"
+    (keydown.enter)="selectFilter.emit('overrides')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('overrides')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">Custom Overrides</div>
+      <div class="stat-val stat-val-warn">{{ s?.showsWithOverrides ?? '...' }}</div>
+      <div class="stat-sub">Shows with manual overrides</div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'skipped'"
+    [attr.aria-pressed]="sel === 'skipped'"
+    aria-label="Filter by AniList skipped shows"
+    (click)="selectFilter.emit('skipped')"
+    (keydown.enter)="selectFilter.emit('skipped')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('skipped')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">AniList Skipped</div>
+      <div class="stat-val stat-val-purple">{{ s?.skippedEpisodes ?? '...' }}</div>
+      <div class="stat-sub">Specials / Non-AniList</div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'mapped'"
+    [attr.aria-pressed]="sel === 'mapped'"
+    aria-label="Filter by completed AniList coverage shows"
+    (click)="selectFilter.emit('mapped')"
+    (keydown.enter)="selectFilter.emit('mapped')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('mapped')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">AniList Coverage</div>
+      <div class="stat-val stat-val-success">{{ coveragePercent() }}%</div>
+      <div class="stat-sub">{{ s?.mappedEpisodes ?? 0 }} mapped episodes</div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card
+    class="stat-card"
+    appearance="outlined"
+    role="button"
+    tabindex="0"
+    [class.active]="sel === 'missing-tmdb'"
+    [attr.aria-pressed]="sel === 'missing-tmdb'"
+    aria-label="Filter by shows missing a TMDB ID"
+    (click)="selectFilter.emit('missing-tmdb')"
+    (keydown.enter)="selectFilter.emit('missing-tmdb')"
+    (keydown.space)="$event.preventDefault(); selectFilter.emit('missing-tmdb')"
+  >
+    <mat-card-content class="stat-content">
+      <div class="stat-label">Missing TMDB</div>
+      <div
+        class="stat-val"
+        [class.stat-val-warn]="(s?.missingTmdbShows ?? 0) > 0"
+        [class.stat-val-success]="(s?.missingTmdbShows ?? 0) === 0"
+      >
+        {{ s?.missingTmdbShows ?? '...' }}
+      </div>
+      <div class="stat-sub">Shows without TMDB ID</div>
+    </mat-card-content>
+  </mat-card>
+</div>

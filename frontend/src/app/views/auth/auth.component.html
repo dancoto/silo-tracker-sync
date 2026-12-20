@@ -1,0 +1,379 @@
+<div class="container auth-view">
+  <!-- Success / Error / Action Alerts -->
+  @if (success(); as user) {
+    <div class="alert alert-success">
+      <span class="alert-icon">✓</span>
+      <div>
+        <strong>Successfully Authenticated!</strong>
+        <p>
+          Token for user <strong>"{{ user }}"</strong> has been saved for
+          {{ service() === 'anilist' ? 'AniList' : 'Simkl' }}.
+        </p>
+      </div>
+    </div>
+  }
+
+  @if (error() || store.error()) {
+    <div class="alert alert-danger">
+      <span class="alert-icon">⚠</span>
+      <div>
+        <strong>Authentication Error</strong>
+        <p>{{ error() || store.error() }}</p>
+      </div>
+    </div>
+  }
+
+  @if (store.actionNotification(); as notif) {
+    <div class="alert" [class]="notif.type === 'success' ? 'alert-success' : 'alert-danger'">
+      <span class="alert-icon">{{ notif.type === 'success' ? '✓' : '⚠' }}</span>
+      <div>
+        <strong>{{ notif.type === 'success' ? 'Success' : 'Notice' }}</strong>
+        <p>{{ notif.message }}</p>
+      </div>
+    </div>
+  }
+
+  @if (store.data(); as data) {
+    @if (!data.simkl.configured) {
+      <div class="alert alert-danger">
+        <span class="alert-icon">⚠️</span>
+        <div>
+          <strong>Missing Simkl Client ID:</strong> You have not configured <code>client_id</code> in <code>config.toml</code> yet.
+          Create an app at <a href="https://simkl.com/settings/developer/new/" target="_blank" style="color: #fef08a; text-decoration: underline;">simkl.com/settings/developer/new/</a> to obtain your client ID.
+        </div>
+      </div>
+    } @else if (!data.simkl.hasClientSecret) {
+      <div class="alert alert-warning">
+        <span class="alert-icon">ℹ️</span>
+        <div>
+          <strong>Simkl Client Secret:</strong> No <code>client_secret</code> found in <code>config.toml</code>. If your Simkl developer app was registered as a <em>Server app</em>, make sure to configure it.
+        </div>
+      </div>
+    }
+
+    <!-- Service Configuration Cards -->
+    <div class="services-grid">
+      <!-- Simkl Card -->
+      <mat-card appearance="outlined" class="service-card simkl-card">
+        <mat-card-header class="service-header">
+          <div class="service-title-wrap">
+            <span class="service-badge simkl-badge">SIMKL</span>
+            <h2 class="card-h2">Simkl Integration</h2>
+          </div>
+          <span
+            class="status-pill"
+            [class]="data.simkl.configured ? 'status-pill-ok' : 'status-pill-warn'"
+          >
+            {{ data.simkl.configured ? 'Configured' : 'Missing Client ID' }}
+          </span>
+        </mat-card-header>
+        <mat-card-content>
+          <p class="service-desc">
+            Sync watch progress, movies, and TV shows directly to your Simkl account using OAuth 2.0 with PKCE and auto-refresh.
+          </p>
+
+          <div class="config-meta-grid">
+            <div class="config-meta-item">
+              <span class="meta-label">Client ID</span>
+              <span class="meta-val">{{ data.simkl.clientId ? (data.simkl.clientId.slice(0, 10) + '...') : 'Not Set' }}</span>
+            </div>
+            <div class="config-meta-item">
+              <span class="meta-label">Client Secret</span>
+              <span class="meta-val">{{ data.simkl.hasClientSecret ? '✓ Configured' : 'Optional (Server apps)' }}</span>
+            </div>
+            @if (data.simkl.redirectUri) {
+              <div class="config-meta-item full-width">
+                <span class="meta-label">Callback / Redirect URI</span>
+                <div class="code-box">
+                  <span class="code-text">{{ data.simkl.redirectUri }}</span>
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    class="copy-btn"
+                    (click)="store.copyText(data.simkl.redirectUri, 'simkl')"
+                  >
+                    {{ store.copiedService() === 'simkl' ? 'Copied!' : 'Copy' }}
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- AniList Card -->
+      <mat-card appearance="outlined" class="service-card anilist-card">
+        <mat-card-header class="service-header">
+          <div class="service-title-wrap">
+            <span class="service-badge anilist-badge">ANILIST</span>
+            <h2 class="card-h2">AniList Integration</h2>
+          </div>
+          <span
+            class="status-pill"
+            [class]="data.anilist.configured ? 'status-pill-ok' : 'status-pill-warn'"
+          >
+            {{ data.anilist.configured ? 'Configured' : 'Missing Client ID' }}
+          </span>
+        </mat-card-header>
+        <mat-card-content>
+          <p class="service-desc">
+            Automatic anime tracking, scrobbling, and list updating to AniList via AniBridge and Anime-Lists mapping indexes.
+          </p>
+
+          <div class="config-meta-grid">
+            <div class="config-meta-item">
+              <span class="meta-label">Client ID</span>
+              <span class="meta-val">{{ data.anilist.clientId || 'Not Set (Optional)' }}</span>
+            </div>
+            <div class="config-meta-item">
+              <span class="meta-label">Client Secret</span>
+              <span class="meta-val">{{ data.anilist.hasClientSecret ? '✓ Configured' : 'Not Set' }}</span>
+            </div>
+            @if (data.anilist.redirectUri) {
+              <div class="config-meta-item full-width">
+                <span class="meta-label">Callback / Redirect URI</span>
+                <div class="code-box">
+                  <span class="code-text">{{ data.anilist.redirectUri }}</span>
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    class="copy-btn"
+                    (click)="store.copyText(data.anilist.redirectUri, 'anilist')"
+                  >
+                    {{ store.copiedService() === 'anilist' ? 'Copied!' : 'Copy' }}
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        </mat-card-content>
+      </mat-card>
+    </div>
+
+    <!-- Connect User Card -->
+    <mat-card appearance="outlined" class="connect-user-card">
+      <mat-card-header class="card-header">
+        <mat-card-title class="card-title">🔗 Connect a Jellyfin User</mat-card-title>
+        <mat-card-subtitle class="subtitle">Quickly link any Jellyfin account or enter a custom username to authorize with Simkl or AniList.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <form class="connect-form" (submit)="$event.preventDefault()">
+          <div class="form-row">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="flex-1">
+              <mat-label>Select Jellyfin User</mat-label>
+              <mat-select
+                [value]="store.selectedUser()"
+                (selectionChange)="onUserSelect($event.value)"
+              >
+                @for (u of data.jellyfinUsers; track u.id || u.name) {
+                  <mat-option [value]="u.name">{{ u.name }}</mat-option>
+                }
+                <mat-option value="__custom__">✎ Enter custom username...</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            @if (store.isCustomUser()) {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="flex-1">
+                <mat-label>Custom Username</mat-label>
+                <input
+                  matInput
+                  [value]="store.customUsername()"
+                  (input)="onCustomUserInput($event)"
+                  type="text"
+                  placeholder="e.g. daniel"
+                  autofocus
+                />
+              </mat-form-field>
+            }
+          </div>
+
+          <div class="form-actions">
+            <button
+              mat-flat-button
+              type="button"
+              class="connect-btn simkl-connect-btn"
+              [disabled]="!store.targetUsername() || !data.simkl.configured"
+              matTooltip="Authorize selected user on Simkl"
+              (click)="connectSimkl()"
+            >
+              🎬 Authorize on Simkl
+            </button>
+            <button
+              mat-flat-button
+              type="button"
+              class="connect-btn anilist-connect-btn"
+              [disabled]="!store.targetUsername() || !data.anilist.configured"
+              matTooltip="Authorize selected user on AniList"
+              (click)="connectAniList()"
+            >
+              🌸 Authorize on AniList
+            </button>
+          </div>
+        </form>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Users Table Card -->
+    <mat-card appearance="outlined" class="users-card">
+      <mat-card-header class="card-header">
+        <mat-card-title class="card-title">Jellyfin Users & Tracker Authentication</mat-card-title>
+        <mat-card-subtitle class="subtitle">Authenticate each Jellyfin user with their respective Simkl and AniList accounts.</mat-card-subtitle>
+        <button
+          mat-stroked-button
+          class="refresh-btn"
+          (click)="store.loadUsers()"
+          [disabled]="store.isLoading()"
+        >
+          @if (store.isLoading()) {
+            <mat-progress-spinner diameter="14" mode="indeterminate" class="spinner-inline"></mat-progress-spinner>
+          } @else {
+            <mat-icon class="btn-icon">sync</mat-icon>
+          }
+          <span>{{ store.isLoading() ? 'Checking...' : 'Refresh Status' }}</span>
+        </button>
+      </mat-card-header>
+
+      <mat-card-content>
+        @if (data.users.length === 0) {
+          <div class="empty-state">
+            <p>No Jellyfin users found or unable to connect to Jellyfin server. Connect one above!</p>
+          </div>
+        } @else {
+          <div class="table-wrap">
+            <table class="users-table">
+              <thead>
+                <tr>
+                  <th scope="col">Jellyfin User</th>
+                  <th scope="col">Simkl Status</th>
+                  <th scope="col">AniList Status</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (user of data.users; track user.username) {
+                  <tr>
+                    <td class="username-cell">
+                      <div class="user-avatar" aria-hidden="true">{{ user.username.slice(0, 2).toUpperCase() }}</div>
+                      <strong>{{ user.username }}</strong>
+                    </td>
+
+                    <!-- Simkl Cell -->
+                    <td>
+                      @if (user.simkl.isConfigured) {
+                        <div class="token-status">
+                          <span
+                            class="badge"
+                            [class]="user.simkl.isValid ? 'badge-success' : 'badge-danger'"
+                          >
+                            {{ user.simkl.isValid ? '✓ Connected' : '✕ Invalid / Expired' }}
+                          </span>
+                          @if (user.simkl.simklUsername) {
+                            <span class="token-meta">
+                              @{{ user.simkl.simklUsername }}
+                            </span>
+                          }
+                          @if (user.simkl.expiresInDays !== undefined) {
+                            <span class="token-meta muted">
+                              Expires in {{ user.simkl.expiresInDays }}d
+                            </span>
+                          }
+                          @if (user.simkl.hasRefreshToken) {
+                            <span class="badge-tag">
+                              Auto-Refresh On
+                            </span>
+                          }
+                        </div>
+                      } @else {
+                        <div class="token-status">
+                          <span class="badge badge-muted">Not Connected</span>
+                        </div>
+                      }
+                    </td>
+
+                    <!-- AniList Cell -->
+                    <td>
+                      @if (user.anilist.isConfigured) {
+                        <div class="token-status">
+                          <span
+                            class="badge"
+                            [class]="getAniListBadgeClass(user.anilist)"
+                          >
+                            {{ user.anilist.isValid ? '✓ Connected' : '✕ Invalid / Expired' }}
+                          </span>
+                          @if (user.anilist.anilistUsername) {
+                            <span class="token-meta">
+                              @{{ user.anilist.anilistUsername }}
+                            </span>
+                          }
+                          @if (user.anilist.expiresInDays !== undefined) {
+                            <span
+                              class="token-meta muted"
+                              [class.text-warn]="user.anilist.expiresInDays <= 30 && user.anilist.expiresInDays > 0"
+                              [class.text-danger]="user.anilist.expiresInDays <= 0"
+                            >
+                              {{ getAniListExpiryText(user.anilist) }}
+                            </span>
+                          }
+                        </div>
+                      } @else {
+                        <div class="token-status">
+                          <span class="badge badge-muted">Not Connected</span>
+                        </div>
+                      }
+                    </td>
+
+                    <!-- Actions Cell -->
+                    <td class="actions-cell">
+                      @if (user.simkl.hasRefreshToken) {
+                        @let isRefreshing = store.refreshingUsersSet().has(user.username);
+                        <button
+                          mat-stroked-button
+                          class="action-sm-btn"
+                          [disabled]="isRefreshing"
+                          [attr.aria-label]="'Refresh Simkl token for ' + user.username"
+                          matTooltip="Manually trigger OAuth token refresh for Simkl"
+                          (click)="store.refreshUser(user.username)"
+                        >
+                          {{ isRefreshing ? '↻...' : '↻ Refresh' }}
+                        </button>
+                      }
+                      @if (data.simkl.configured) {
+                        <a
+                          mat-stroked-button
+                          [href]="getSimklAuthUrl(user.username)"
+                          class="action-sm-btn btn-simkl"
+                          [attr.aria-label]="(user.simkl.isValid ? 'Re-link' : 'Link') + ' Simkl account for ' + user.username"
+                        >
+                          {{ user.simkl.isValid ? 'Re-link Simkl' : 'Link Simkl' }}
+                        </a>
+                      }
+                      @if (data.anilist.configured) {
+                        <a
+                          mat-stroked-button
+                          [href]="getAniListAuthUrl(user.username)"
+                          class="action-sm-btn btn-anilist"
+                          [attr.aria-label]="(user.anilist.isValid ? 'Re-link' : 'Link') + ' AniList account for ' + user.username"
+                        >
+                          {{ user.anilist.isValid ? 'Re-link AniList' : 'Link AniList' }}
+                        </a>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </mat-card-content>
+    </mat-card>
+  } @else if (store.isLoading()) {
+    <div class="loading-state">
+      <mat-progress-spinner diameter="40" mode="indeterminate"></mat-progress-spinner>
+      <p>Querying Jellyfin API and validating tracker tokens...</p>
+    </div>
+  } @else if (store.error()) {
+    <div class="empty-state">
+      <p style="color: #f87171;">Failed to connect: {{ store.error() }}</p>
+    </div>
+  }
+</div>

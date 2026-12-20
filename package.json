@@ -1,0 +1,27 @@
+{
+  "name": "jellyfin-tracker-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight webhook server syncing Jellyfin watch history to Simkl and AniList with automated AniBridge anime cross-referencing and non-anime media support using Bun",
+  "license": "MIT",
+  "author": "Daniel Coto",
+  "type": "module",
+  "module": "index.ts",
+  "scripts": {
+    "start": "bun index.ts",
+    "dev": "bun --watch index.ts",
+    "dev:frontend": "cd frontend && bun start",
+    "build:frontend": "cd frontend && bun run build",
+    "build": "bun run build:frontend",
+    "test": "bun test",
+    "lint": "oxlint && tsc --noEmit && (cd frontend && bun run build)",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "oxfmt": "^0.53.0",
+    "oxlint": "^1.68.0",
+    "typescript": "^5.0.0"
+  }
+}

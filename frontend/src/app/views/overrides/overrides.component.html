@@ -1,0 +1,164 @@
+<div class="overrides-view">
+  <div class="view-container">
+    <app-stats-banner
+      [summary]="store.statsSummary()"
+      [selectedFilter]="store.currentFilter()"
+      (selectFilter)="store.setFilter($event)"
+    />
+
+    <app-controls-bar
+      [search]="store.searchQuery()"
+      [filter]="store.currentFilter()"
+      [sort]="store.currentSort()"
+      [allExpanded]="store.allExpanded()"
+      [isSyncing]="store.isSyncingLibrary()"
+      [isRetiring]="store.isRetiring()"
+      [includePrivate]="store.includePrivate()"
+      [filterCounts]="store.filterCounts()"
+      (searchChange)="store.setSearch($event)"
+      (filterChange)="store.setFilter($event)"
+      (sortChange)="store.setSort($event)"
+      (includePrivateChange)="store.setIncludePrivate($event)"
+      (syncLibrary)="store.syncLibrary()"
+      (retireRedundant)="store.setRetireOpen(true)"
+      (bulkImport)="store.setBulkImportOpen(true)"
+      (toggleExpandAll)="store.toggleAllCards()"
+    />
+
+    <!-- Loading State -->
+    @let totalShows = store.filteredShows().length;
+    @if (store.isLoading()) {
+      <div class="loading-container">
+        <mat-progress-spinner diameter="40" mode="indeterminate"></mat-progress-spinner>
+        <p>Loading anime catalog and overrides...</p>
+      </div>
+    } @else if (totalShows === 0) {
+      <!-- Empty State -->
+      <div class="empty-state">
+        @if (totalShows === 0 && store.filterCounts().all === 0) {
+          <p>
+            No anime catalog found. Click <strong>"🔄 Sync Library"</strong> to scan your Jellyfin anime libraries.
+          </p>
+        } @else if (store.currentFilter() === 'unmapped') {
+          <p>🌸 No series are currently missing AniList mappings!</p>
+        } @else if (store.currentFilter() === 'overrides') {
+          <p>⚡ No series currently have custom overrides.</p>
+        } @else if (store.currentFilter() === 'skipped') {
+          <p>🌸 No series currently have skipped AniList episodes.</p>
+        } @else if (store.currentFilter() === 'mapped') {
+          <p>No series are completely mapped yet.</p>
+        } @else if (store.currentFilter() === 'missing-tmdb') {
+          <p>✓ All series currently have a TMDB ID!</p>
+        } @else {
+          <p>No series match your search or filter.</p>
+        }
+      </div>
+    } @else {
+      <!-- Series List with Material Accordion -->
+      <div class="series-list">
+        <app-pagination
+          [currentPage]="store.currentPage()"
+          [totalItems]="totalShows"
+          [pageSize]="store.pageSize()"
+          (pageChange)="store.setPage($event)"
+          (pageSizeChange)="store.setPageSize($event)"
+        />
+
+        <mat-accordion multi="true" displayMode="flat" class="series-accordion">
+          @for (entry of store.paginatedShows(); track entry[0]) {
+            <app-series-card
+              [tvdbId]="entry[0]"
+              [show]="entry[1]"
+              [overrideShow]="store.overridesData()[entry[0]]"
+              [officialShow]="store.officialData()[entry[0]]"
+              [isModified]="store.dirtyShowsSet().has(entry[0])"
+              [isOpen]="store.allExpanded() || store.openCardsSet().has(entry[0])"
+              [isSyncing]="store.syncingSeriesSet().has(entry[0])"
+              (toggleOpen)="store.toggleCard(entry[0])"
+              (syncSeries)="store.syncSeries($event)"
+              (saveSeries)="store.saveShow($event)"
+              (cancelSeries)="store.cancelShow($event)"
+              (updateEpisode)="store.updateEpisode(entry[0], $event)"
+              (useOfficialEpisode)="store.useOfficialEpisode(entry[0], $event)"
+              (toggleSkipEpisode)="store.toggleSkipEpisode(entry[0], $event)"
+              (clearOverrideEpisode)="store.clearOverrideEpisode(entry[0], $event)"
+              (applyBatchSeason)="store.applyBatchSeason(entry[0], $event)"
+              (applyOfficialSeason)="store.applyOfficialSeason(entry[0], $event)"
+              (skipUnmappedSeason)="store.skipUnmappedSeason(entry[0], $event)"
+            />
+          }
+        </mat-accordion>
+
+        <app-pagination
+          [currentPage]="store.currentPage()"
+          [totalItems]="totalShows"
+          [pageSize]="store.pageSize()"
+          (pageChange)="store.setPage($event)"
+          (pageSizeChange)="store.setPageSize($event)"
+        />
+      </div>
+    }
+  </div>
+
+  <!-- Floating Save Banner -->
+  @if (store.dirtyShows().length > 0) {
+    <div class="save-banner">
+      <span class="save-banner-text">
+        ⚡ {{ store.dirtyShows().length }} show(s) modified
+      </span>
+      <div class="save-banner-actions">
+        <button
+          mat-stroked-button
+          color="warn"
+          [disabled]="store.isSaving()"
+          matTooltip="Cancel all unsaved changes and reset library to saved state"
+          (click)="store.cancelAllChanges()"
+        >
+          <mat-icon class="btn-icon">undo</mat-icon>
+          Cancel All
+        </button>
+        <button
+          mat-flat-button
+          color="primary"
+          [disabled]="store.isSaving()"
+          (click)="store.saveAllChanges()"
+        >
+          @if (store.isSaving()) {
+            <mat-progress-spinner diameter="16" mode="indeterminate" class="spinner-inline"></mat-progress-spinner>
+          } @else {
+            <mat-icon class="btn-icon">save</mat-icon>
+          }
+          {{ store.isSaving() ? 'Saving Changes...' : 'Save All Changes' }}
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- Toast Notification -->
+  @if (store.toast().visible) {
+    <div class="toast" [class]="store.toast().type">
+      {{ store.toast().message }}
+    </div>
+  }
+
+  <!-- Modals (deferred to only load code/DOM when opened) -->
+  @if (store.isBulkImportOpen()) {
+    @defer (when store.isBulkImportOpen()) {
+      <app-bulk-import-modal
+        [isOpen]="store.isBulkImportOpen()"
+        (close)="store.setBulkImportOpen(false)"
+        (synced)="store.loadData()"
+      />
+    }
+  }
+
+  @if (store.isRetireOpen()) {
+    @defer (when store.isRetireOpen()) {
+      <app-retire-redundant-modal
+        [isOpen]="store.isRetireOpen()"
+        (close)="store.setRetireOpen(false)"
+        (retired)="store.loadData()"
+      />
+    }
+  }
+</div>

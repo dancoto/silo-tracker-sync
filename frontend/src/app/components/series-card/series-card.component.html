@@ -1,0 +1,248 @@
+<mat-expansion-panel
+  class="series-card"
+  [class.modified]="isModified()"
+  [expanded]="isOpen()"
+  (expandedChange)="onExpandedChange($event)"
+>
+  <mat-expansion-panel-header class="series-header">
+    <mat-panel-title class="series-title-group">
+      <div class="series-title">
+        <span>{{ show().title || 'Unknown Title' }}</span>
+        @if (isModified()) {
+          <span class="modified-tag">● Modified</span>
+        }
+      </div>
+      <div class="series-badges">
+        @if (show().isPrivate) {
+          <span class="badge badge-private" matTooltip="Private anime library item">
+            🔒 Private
+          </span>
+        }
+        @if (isTvdbNumeric()) {
+          <a
+            [href]="'https://thetvdb.com/dereferrer/series/' + tvdbId()"
+            target="_blank"
+            class="badge badge-tvdb"
+            matTooltip="View series on TheTVDB"
+            (click)="$event.stopPropagation()"
+          >
+            TVDB {{ tvdbId() }} ↗
+          </a>
+        } @else if (tvdbId().startsWith('tmdb-')) {
+          <a
+            [href]="tmdbUrl()"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="badge badge-tmdb"
+            [matTooltip]="isMovie() ? 'View movie on TMDB' : 'View series on TMDB'"
+            (click)="$event.stopPropagation()"
+          >
+            TMDB {{ tmdbIdValue() }} ↗
+          </a>
+        } @else if (tvdbId().startsWith('jf-')) {
+          <span class="badge badge-jf" matTooltip="Jellyfin Series ID">
+            JF {{ tvdbId().replace('jf-', '') }}
+          </span>
+        } @else {
+          <span class="badge badge-jf">
+            ID {{ tvdbId() }}
+          </span>
+        }
+        @if (tmdbUrl() && !tvdbId().startsWith('tmdb-')) {
+          <a
+            [href]="tmdbUrl()"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="badge badge-tmdb"
+            [matTooltip]="isMovie() ? 'View movie on TMDB' : 'View series on TMDB'"
+            (click)="$event.stopPropagation()"
+          >
+            TMDB {{ tmdbIdValue() }} ↗
+          </a>
+        }
+        <a
+          [href]="'https://anilist.co/search/anime?search=' + (show().title || '')"
+          target="_blank"
+          class="badge badge-search"
+          matTooltip="Search series on AniList"
+          (click)="$event.stopPropagation()"
+        >
+          🌸 Search AniList ↗
+        </a>
+        @let stats = showStats();
+        @if (stats.missing > 0) {
+          <span class="badge badge-missing">
+            🌸 {{ stats.missing }} Missing AniList
+          </span>
+        } @else {
+          <span class="badge badge-ok">
+            ✓ {{ stats.total }} Mapped
+          </span>
+        }
+        @if (stats.overridden > 0) {
+          <span class="badge badge-custom">
+            ⚡ {{ stats.overridden }} Custom Overrides
+          </span>
+        }
+        @if (stats.skipped > 0) {
+          <span class="badge badge-anilist-skipped">
+            🌸 {{ stats.skipped }} Skipped
+          </span>
+        }
+      </div>
+    </mat-panel-title>
+
+    <div class="series-actions" (click)="$event.stopPropagation()">
+      <button
+        mat-stroked-button
+        class="header-btn"
+        [disabled]="isSyncing()"
+        matTooltip="Sync this series from Jellyfin"
+        (click)="syncSeries.emit(tvdbId())"
+      >
+        @if (isSyncing()) {
+          <mat-progress-spinner diameter="14" mode="indeterminate" class="spinner-inline"></mat-progress-spinner>
+        } @else {
+          <mat-icon class="btn-icon">sync</mat-icon>
+        }
+        {{ isSyncing() ? 'Syncing...' : 'Sync' }}
+      </button>
+
+      <button
+        mat-flat-button
+        class="header-btn"
+        [color]="isModified() ? 'primary' : undefined"
+        matTooltip="Save overrides for this series"
+        (click)="saveSeries.emit(tvdbId())"
+      >
+        <mat-icon class="btn-icon">save</mat-icon>
+        Save
+      </button>
+
+      @if (isModified()) {
+        <button
+          mat-stroked-button
+          color="warn"
+          class="header-btn"
+          matTooltip="Cancel unsaved changes and reset this series"
+          (click)="handleCancel()"
+        >
+          <mat-icon class="btn-icon">undo</mat-icon>
+          Cancel
+        </button>
+      }
+    </div>
+  </mat-expansion-panel-header>
+
+  <!-- Lazy DOM Rendering: episode elements only exist when accordion is open -->
+  <ng-template matExpansionPanelContent>
+    <div class="series-body">
+      @for (season of sortedSeasons(); track season.seasonNum) {
+        <div class="season-section">
+          <div class="season-header">
+            <div class="season-title-box">
+              <span>{{ season.label }}</span>
+              @if (season.anilistUrl) {
+                <a
+                  [href]="season.anilistUrl"
+                  target="_blank"
+                  class="badge-anilist"
+                  matTooltip="Open on AniList"
+                >
+                  🌸 AniList ↗
+                </a>
+              }
+              @if (season.isSeasonAllSkipped) {
+                <span class="badge badge-anilist-skipped">
+                  🌸 Season Skipped (AniList)
+                </span>
+              }
+            </div>
+            <span class="season-counts">
+              {{ season.episodes.length }} episodes
+              @if (season.seasonMissing > 0) {
+                · <span class="count-missing">🌸 {{ season.seasonMissing }} missing AniList</span>
+              }
+              @if (season.seasonOverridden > 0) {
+                · <span class="count-overridden">⚡ {{ season.seasonOverridden }} overridden</span>
+              }
+              @if (season.seasonSkipped > 0 && !season.isSeasonAllSkipped) {
+                · <span class="count-skipped">🌸 {{ season.seasonSkipped }} skipped</span>
+              }
+            </span>
+          </div>
+
+          <div class="batch-fill-bar">
+            <span class="batch-label">🌸 Batch Fill Season {{ season.seasonNum }}:</span>
+            <input
+              type="number"
+              class="id-input"
+              placeholder="AniList ID"
+              [attr.aria-label]="'AniList ID to apply across Season ' + season.seasonNum"
+              [value]="batchInputs()[season.seasonNum] || ''"
+              (input)="updateBatchInput(season.seasonNum, $event)"
+              (keyup.enter)="handleApplyBatch(season.seasonNum)"
+            />
+            <button
+              mat-stroked-button
+              class="batch-btn"
+              (click)="handleApplyBatch(season.seasonNum)"
+            >
+              Apply to Season
+            </button>
+            <button
+              mat-stroked-button
+              class="batch-btn"
+              matTooltip="Copy official AniList mappings for all episodes in this season"
+              (click)="applyOfficialSeason.emit({ seasonNum: season.seasonNum })"
+            >
+              📋 Apply Official to Season
+            </button>
+            <button
+              mat-stroked-button
+              class="batch-btn"
+              matTooltip="Mark all unmapped episodes in this season as skipped for AniList"
+              (click)="skipUnmappedSeason.emit({ seasonNum: season.seasonNum })"
+            >
+              🌸 Skip Unmapped
+            </button>
+          </div>
+
+          <table class="ep-table">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 50px;">Ep</th>
+                @if (!isMovie()) {
+                  <th scope="col" style="width: 45px; text-align: center;">Disk</th>
+                }
+                <th scope="col" style="min-width: 220px;">Title</th>
+                <th scope="col" style="width: 190px;">Official AniList</th>
+                <th scope="col" style="width: 270px;">Override AniList</th>
+                <th scope="col" style="width: 240px; text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (ep of season.episodes; track ep.epNum) {
+                <tr
+                  app-episode-row
+                  [tvdbId]="tvdbId()"
+                  [seasonNum]="season.seasonNum"
+                  [epNum]="ep.epNum"
+                  [epName]="ep.episode.name || ('Episode ' + ep.epNum)"
+                  [exists]="ep.exists"
+                  [isMovie]="isMovie()"
+                  [official]="ep.official"
+                  [override]="ep.override"
+                  (updateField)="updateEpisode.emit({ seasonNum: season.seasonNum, epNum: ep.epNum, field: $event.field, value: $event.value })"
+                  (useOfficial)="useOfficialEpisode.emit({ seasonNum: season.seasonNum, epNum: ep.epNum })"
+                  (toggleSkip)="toggleSkipEpisode.emit({ seasonNum: season.seasonNum, epNum: ep.epNum })"
+                  (clearOverride)="clearOverrideEpisode.emit({ seasonNum: season.seasonNum, epNum: ep.epNum })"
+                ></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </ng-template>
+</mat-expansion-panel>
