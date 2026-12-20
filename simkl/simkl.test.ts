@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { NormalizedPlaybackEvent } from '../jellyfin/models';
+import type { NormalizedPlaybackEvent } from '../silo/models';
 import { appConfig } from '../shared/config';
 import { WATCH_STATUS } from './models';
 import {
@@ -15,11 +15,11 @@ describe('Simkl Scrobbler', () => {
 
   beforeEach(() => {
     originalConfig = JSON.parse(JSON.stringify(appConfig));
-    appConfig.jellyfin = { url: 'http://jellyfin-mock:8096', token: 'mock-token' };
+    appConfig.silo = { url: 'http://silo-mock:8080', api_key: 'sa_mock_key' };
     appConfig.simkl = {
       app_name: 'mock-simkl-app',
       client_id: 'mock-simkl-client-id',
-      users: { 'test-user': 'mock-simkl-user-token' },
+      users: { '1:p-test': 'mock-simkl-user-token' },
     };
     appConfig.apprise = {
       url: 'http://apprise-mock:8001/notify/apprise',
@@ -70,11 +70,12 @@ describe('Simkl Scrobbler', () => {
 
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStart',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Episode',
         name: 'Ep 1',
-        runTimeTicks: 1000,
-        playbackPositionTicks: 100, // 10%
+        durationSeconds: 1000,
+        watchedSeconds: 100,
         progressPercentage: 10,
         isCompleted: false,
         providerIds: {},
@@ -96,11 +97,12 @@ describe('Simkl Scrobbler', () => {
 
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStop',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Episode',
         name: 'Ep 1',
-        runTimeTicks: 1000,
-        playbackPositionTicks: 900, // 90%
+        durationSeconds: 1000,
+        watchedSeconds: 900,
         progressPercentage: 90,
         isCompleted: true,
         providerIds: {},
@@ -125,11 +127,12 @@ describe('Simkl Scrobbler', () => {
       };
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStart',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Movie',
         name: 'Movie Title',
-        runTimeTicks: 1000,
-        playbackPositionTicks: 100,
+        durationSeconds: 1000,
+        watchedSeconds: 100,
         progressPercentage: 10,
         isCompleted: false,
         providerIds: {},
@@ -152,11 +155,12 @@ describe('Simkl Scrobbler', () => {
       };
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStop',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Movie',
         name: 'Movie Title',
-        runTimeTicks: 1000,
-        playbackPositionTicks: 900,
+        durationSeconds: 1000,
+        watchedSeconds: 900,
         progressPercentage: 90,
         isCompleted: true,
         providerIds: {},
@@ -177,6 +181,7 @@ describe('Simkl Scrobbler', () => {
     test('should scrobble standard episode using TVDB/TMDB/IMDb IDs', async () => {
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStop',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Episode',
         name: 'Pilot',
@@ -184,8 +189,8 @@ describe('Simkl Scrobbler', () => {
         seasonNumber: 1,
         episodeNumber: 1,
         year: 2008,
-        runTimeTicks: 1000,
-        playbackPositionTicks: 950,
+        durationSeconds: 1000,
+        watchedSeconds: 950,
         progressPercentage: 95,
         isCompleted: true,
         providerIds: { tvdb: '100' },
@@ -212,12 +217,13 @@ describe('Simkl Scrobbler', () => {
     test('should scrobble standard movie using TMDB/IMDb IDs', async () => {
       const event: NormalizedPlaybackEvent = {
         notificationType: 'PlaybackStop',
+        userKey: '1:p-test',
         username: 'test-user',
         itemType: 'Movie',
         name: 'Inception',
         year: 2010,
-        runTimeTicks: 1000,
-        playbackPositionTicks: 900,
+        durationSeconds: 1000,
+        watchedSeconds: 900,
         progressPercentage: 90,
         isCompleted: true,
         providerIds: { tmdb: '27205', imdb: 'tt1375666' },

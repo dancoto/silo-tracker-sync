@@ -1,7 +1,7 @@
 export interface CatalogEpisode {
   episodeNumber: number;
   name?: string;
-  jellyfinEpisodeId?: string;
+  siloEpisodeId?: string;
   tvdbEpisodeId?: string;
   locationType?: string;
   path?: string;
@@ -18,7 +18,7 @@ export interface CatalogShow {
   tvdbId: string;
   title: string;
   tmdbId?: string;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   isMovie?: boolean;
   isPrivate?: boolean;
   libraryName?: string;
@@ -58,7 +58,7 @@ export interface SeriesSyncOptions {
   customOverridesPath?: string;
   pruneDeletedOverrides?: boolean;
   autoMapSequentialOverrides?: boolean;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   libraryName?: string;
 }
 

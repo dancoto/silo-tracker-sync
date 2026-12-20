@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { defaultAnimeResolver } from './anime';
-import type { RawJellyfinPayload } from './jellyfin';
+import type { SiloWebhookEnvelope } from './silo';
 import { handleWebhook } from './main';
 import {
   handleGetOverrides,
@@ -19,6 +19,7 @@ import {
 import { handleGetUsers, handleRefreshUser } from './routes/users.routes';
 import { startBackgroundJobs } from './server/scheduler';
 import { serveSpa, serveStaticOrSpaFallback } from './server/static';
+import { appConfig } from './shared/config';
 import { initLogger } from './shared/logger';
 import { flushAllAniListQueues } from './anilist/scrobbler';
 import { closeCatalogDb } from './overrides/catalog-store';
@@ -67,7 +68,21 @@ const server = Bun.serve({
     // Webhook & Mappings
     '/webhook': {
       POST: async (req) => {
-        const payload = (await req.json()) as RawJellyfinPayload;
+        const expectedSecret = appConfig.silo?.webhook_secret;
+        if (expectedSecret) {
+          const providedSecret = req.headers.get('x-webhook-secret') ?? '';
+          if (providedSecret !== expectedSecret) {
+            return Response.json({ error: 'Invalid webhook secret' }, { status: 401 });
+          }
+        }
+
+        const payload = (await req.json()) as SiloWebhookEnvelope;
+        const eventName =
+          payload?.event_name ?? req.headers.get('x-silo-event-name') ?? '';
+        if (eventName === 'plugin.test') {
+          return Response.json({ status: 'ok', test: true });
+        }
+
         handleWebhook(payload).catch((error) => {
           console.error('Failed executing background webhook handler:', error);
         });

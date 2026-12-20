@@ -29,7 +29,7 @@ export interface PruneOrphanedOptions {
 
 /**
  * Prunes orphaned overrides from mapping-overrides.json where episodes or specials
- * no longer exist on disk / in the Jellyfin catalog (e.g. after user renumbered or deleted files).
+ * no longer exist on disk / in the Silo catalog (e.g. after user renumbered or deleted files).
  *
  * Safety Guardrails:
  * - Creates a timestamped backup before writing any changes.
@@ -73,7 +73,7 @@ export const pruneOrphanedOverrides = (
   for (const [tvdbId, show] of Object.entries(currentOverrides)) {
     const catShow = catalog.shows[tvdbId];
     if (!catShow) {
-      // Show is not in the Jellyfin catalog (e.g. offline show or different library).
+      // Show is not in the Silo catalog (e.g. offline show or different library).
       // Keep untouched.
       continue;
     }
@@ -91,7 +91,7 @@ export const pruneOrphanedOverrides = (
         const catEp = catSeason?.episodes?.[eKey];
 
         if (!catEp) {
-          // Episode does not exist in Jellyfin on disk!
+          // Episode does not exist in Silo on disk!
           delete episodes[eKey];
           summary.prunedEpisodesCount++;
           affectedShows.add(tvdbId);
@@ -101,7 +101,7 @@ export const pruneOrphanedOverrides = (
             title,
             season: sNum,
             episode: eNum,
-            reason: `Episode S${sKey}E${eKey} not found in Jellyfin catalog`,
+            reason: `Episode S${sKey}E${eKey} not found in Silo catalog`,
           });
         }
       }

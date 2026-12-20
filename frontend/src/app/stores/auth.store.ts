@@ -37,7 +37,7 @@ export const AuthStore = signalStore(
       resolveTargetUsername(store.selectedUser(), store.customUsername())
     );
     const users = computed(() => store.data()?.users ?? []);
-    const jellyfinUsers = computed(() => store.data()?.jellyfinUsers ?? []);
+    const siloProfiles = computed(() => store.data()?.siloProfiles ?? []);
     const simklConfig = computed(() => store.data()?.simkl);
     const anilistConfig = computed(() => store.data()?.anilist);
 
@@ -47,7 +47,7 @@ export const AuthStore = signalStore(
       isCustomUser: isCustom,
       targetUsername,
       users,
-      jellyfinUsers,
+      siloProfiles,
       simklConfig,
       anilistConfig,
       refreshingUsersSet,
@@ -88,7 +88,7 @@ export const AuthStore = signalStore(
             tap((data) => {
               const defaultUser = resolveDefaultUser(
                 store.selectedUser(),
-                data.jellyfinUsers
+                data.siloProfiles
               );
 
               patchState(store, {

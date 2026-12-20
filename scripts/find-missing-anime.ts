@@ -1,29 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { defaultAnimeResolver } from '../anime';
-import { isExcludedLibrary } from '../jellyfin/normalizer';
-import { syncJellyfinCatalog } from '../overrides/catalog';
-import { importJellyfinAnimeMappings } from '../overrides/importer';
+import { defaultSiloClient, isExcludedLibrary } from '../silo';
+import { syncSiloCatalog } from '../overrides/catalog';
+import { importSiloAnimeMappings } from '../overrides/importer';
 import { appConfig } from '../shared/config';
-
-interface EpisodeItem {
-  Id: string;
-  Name?: string;
-  SeriesId?: string;
-  SeriesName?: string;
-  IndexNumber?: number;
-  ParentIndexNumber?: number;
-  ProviderIds?: Record<string, string>;
-  LocationType?: string;
-  Path?: string;
-  Container?: string;
-}
-
-interface SeriesItem {
-  Id: string;
-  Name?: string;
-  ProviderIds?: Record<string, string>;
-}
 
 interface MissingEpisodeEntry {
   seriesName: string;
@@ -88,11 +69,11 @@ const parseArgs = () => {
 Usage: bun scripts/find-missing-anime.ts [options]
 
 Options:
-  --library=<name>   Jellyfin library name to scan (default: "Anime" for audit, all anime libraries for catalog sync)
+  --library=<name>   Silo library name to scan (default: "Anime" for audit, all anime libraries for catalog sync)
   --output=<file>    Destination JSON file path (default: "data/missing-anime.json")
-  --sync-catalog     Sync Jellyfin anime library into data/anime-catalog.db without modifying overrides
+  --sync-catalog     Sync Silo anime library into data/anime-catalog.db without modifying overrides
   --template         Merge unresolved anime into mapping-overrides.json
-  --import-all       Bulk import ALL anime from Jellyfin into mapping-overrides.json
+  --import-all       Bulk import ALL anime from Silo into mapping-overrides.json
   --help, -h         Show this help message
       `);
       process.exit(0);
@@ -107,15 +88,15 @@ export const runAudit = async () => {
   const { libraryName, explicitLibrary, outputPath, generateTemplate, importAll, syncCatalog } =
     parseArgs();
 
-  const jellyfinConfig = appConfig.jellyfin;
-  if (!jellyfinConfig?.url || !jellyfinConfig?.token) {
-    console.error('Error: Jellyfin is not configured in config.toml (missing url or token).');
+  const siloConfig = appConfig.silo;
+  if (!siloConfig?.url || !siloConfig?.api_key) {
+    console.error('Error: Silo is not configured in config.toml (missing url or api_key).');
     process.exit(1);
   }
 
   if (syncCatalog) {
-    console.log('Syncing Jellyfin anime catalog...');
-    const summary = await syncJellyfinCatalog({
+    console.log('Syncing Silo anime catalog...');
+    const summary = await syncSiloCatalog({
       libraryNames: explicitLibrary ? [explicitLibrary] : undefined,
     });
     console.log('\n================ CATALOG SYNC SUMMARY ================');
@@ -130,8 +111,8 @@ export const runAudit = async () => {
   }
 
   if (importAll) {
-    console.log('Running bulk import of all anime from Jellyfin...');
-    const summary = await importJellyfinAnimeMappings({
+    console.log('Running bulk import of all anime from Silo...');
+    const summary = await importSiloAnimeMappings({
       libraryNames: explicitLibrary ? [explicitLibrary] : undefined,
     });
     console.log('\n================ BULK IMPORT SUMMARY ================');
@@ -151,202 +132,108 @@ export const runAudit = async () => {
   console.log('1. Initializing Anime Resolver (AniBridge + Anime-Lists)...');
   await defaultAnimeResolver.initialize();
 
-  const headers = {
-    Authorization: `MediaBrowser Token="${jellyfinConfig.token}"`,
-    Accept: 'application/json',
-  };
-
-  console.log(`2. Finding Jellyfin library "${libraryName}"...`);
-  const vFoldersRes = await fetch(`${jellyfinConfig.url}/Library/VirtualFolders`, { headers });
-  if (!vFoldersRes.ok) {
-    throw new Error(
-      `Failed to fetch Jellyfin virtual folders: HTTP ${vFoldersRes.status} ${vFoldersRes.statusText}`,
-    );
-  }
-  const vFolders = (await vFoldersRes.json()) as Array<{ Name: string; ItemId: string }>;
-  const targetFolder = vFolders.find(
-    (f) =>
-      !isExcludedLibrary(f.Name) &&
-      (f.Name.toLowerCase() === libraryName.toLowerCase() ||
-        f.Name.toLowerCase().includes(libraryName.toLowerCase())),
+  console.log(`2. Finding Silo library "${libraryName}"...`);
+  const libraries = await defaultSiloClient.getLibraries({ forceRefresh: true });
+  const targetLibrary = libraries.find(
+    (lib) =>
+      lib.enabled !== false &&
+      !isExcludedLibrary(lib.name) &&
+      (lib.name.toLowerCase() === libraryName.toLowerCase() ||
+        lib.name.toLowerCase().includes(libraryName.toLowerCase())),
   );
 
-  if (!targetFolder) {
-    console.error(`Error: Library "${libraryName}" not found on Jellyfin.`);
-    console.log('Available libraries:', vFolders.map((f) => f.Name).join(', '));
+  if (!targetLibrary) {
+    console.error(`Error: Library "${libraryName}" not found on Silo.`);
+    console.log('Available libraries:', libraries.map((l) => l.name).join(', '));
     process.exit(1);
   }
 
-  console.log(`   Found library "${targetFolder.Name}" (ID: ${targetFolder.ItemId})`);
+  console.log(`   Found library "${targetLibrary.name}" (ID: ${targetLibrary.id})`);
 
   console.log('3. Loading all series metadata from library...');
-  const seriesUrl = new URL('/Items', jellyfinConfig.url);
-  seriesUrl.searchParams.set('parentId', targetFolder.ItemId);
-  seriesUrl.searchParams.set('recursive', 'true');
-  seriesUrl.searchParams.set('includeItemTypes', 'Series');
-  seriesUrl.searchParams.set('fields', 'ProviderIds,Name');
-
-  const seriesRes = await fetch(seriesUrl.toString(), { headers });
-  if (!seriesRes.ok) {
-    throw new Error(`Failed to fetch series: HTTP ${seriesRes.status}`);
-  }
-  const seriesData = (await seriesRes.json()) as { Items?: SeriesItem[] };
-  const seriesItems = seriesData.Items || [];
+  const seriesItems = await defaultSiloClient.listLibraryItems(targetLibrary.id, 'series');
 
   const seriesMap = new Map<
     string,
     { name: string; providerIds: Record<string, string | undefined> }
   >();
   for (const item of seriesItems) {
-    const normProv: Record<string, string | undefined> = {};
-    if (item.ProviderIds) {
-      for (const [k, v] of Object.entries(item.ProviderIds)) {
-        if (v) normProv[k.toLowerCase()] = String(v);
-      }
-    }
-    seriesMap.set(item.Id, {
-      name: item.Name || 'Unknown Series',
-      providerIds: normProv,
+    seriesMap.set(item.content_id, {
+      name: item.title || 'Unknown Series',
+      providerIds: defaultSiloClient.extractProviderIds(item),
     });
   }
   console.log(`   Loaded ${seriesMap.size} series.`);
 
   console.log('4. Fetching episodes and auditing mappings...');
-  const pageSize = 1000;
-  let startIndex = 0;
-  let totalEpisodes = 0;
+  const episodes = await defaultSiloClient.listLibraryItems(targetLibrary.id, 'episode');
+
   let fullyMatchedCount = 0;
   let skippedCount = 0;
   const unresolvedEpisodes: MissingEpisodeEntry[] = [];
 
-  while (true) {
-    const epUrl = new URL('/Items', jellyfinConfig.url);
-    epUrl.searchParams.set('parentId', targetFolder.ItemId);
-    epUrl.searchParams.set('recursive', 'true');
-    epUrl.searchParams.set('includeItemTypes', 'Episode');
-    epUrl.searchParams.set('startIndex', String(startIndex));
-    epUrl.searchParams.set('limit', String(pageSize));
-    epUrl.searchParams.set(
-      'fields',
-      'ProviderIds,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,Name,LocationType,Path',
-    );
+  for (const ep of episodes) {
+    const seasonNumber = ep.season_number ?? 0;
+    const episodeNumber = ep.episode_number ?? 1;
 
-    const epRes = await fetch(epUrl.toString(), { headers });
-    if (!epRes.ok) {
-      throw new Error(`Failed to fetch episodes at index ${startIndex}: HTTP ${epRes.status}`);
-    }
+    const sId = ep.series_id || '';
+    const sInfo = seriesMap.get(sId);
+    const seriesName = sInfo?.name ?? ep.series_title ?? 'Unknown Series';
+    const episodeName = ep.title || `Episode ${episodeNumber}`;
 
-    const epData = (await epRes.json()) as {
-      TotalRecordCount?: number;
-      Items?: EpisodeItem[];
-    };
-    const items = epData.Items || [];
-    if (totalEpisodes === 0 && epData.TotalRecordCount !== undefined) {
-      totalEpisodes = epData.TotalRecordCount;
-      console.log(`   Total episodes on server: ${totalEpisodes}`);
-    }
+    const sProv = sInfo?.providerIds ?? {};
+    const epProv = defaultSiloClient.extractProviderIds(ep);
 
-    if (items.length === 0) {
-      break;
-    }
+    const tvdbId = sProv.tvdb ?? epProv.tvdb;
+    const tmdbId = sProv.tmdb ?? epProv.tmdb;
 
-    for (const ep of items) {
-      const seasonNumber = ep.ParentIndexNumber ?? 0;
-      const episodeNumber = ep.IndexNumber ?? 1;
-
-      // Exclude specials (Season 0) that do not exist in Jellyfin (virtual / missing)
-      const isVirtualSpecial =
-        seasonNumber === 0 && (ep.LocationType === 'Virtual' || (!ep.Path && !ep.Container));
-      if (isVirtualSpecial) {
-        continue;
-      }
-
-      const sId = ep.SeriesId || '';
-      const sInfo = seriesMap.get(sId);
-      const seriesName = sInfo?.name ?? ep.SeriesName ?? 'Unknown Series';
-      const episodeName = ep.Name ?? `Episode ${episodeNumber}`;
-
-      const sProv = sInfo?.providerIds ?? {};
-      const epProv: Record<string, string | undefined> = {};
-      if (ep.ProviderIds) {
-        for (const [k, v] of Object.entries(ep.ProviderIds)) {
-          if (v) epProv[k.toLowerCase()] = String(v);
-        }
-      }
-
-      const tvdbId = sProv.tvdb ?? epProv.tvdb;
-      const tmdbId = sProv.tmdb ?? epProv.tmdb;
-      const anilistId = sProv.anilist ?? epProv.anilist;
-
-      if (!tvdbId) {
-        unresolvedEpisodes.push({
-          seriesName,
-          seasonNumber,
-          episodeNumber,
-          episodeName,
-          seriesTvdbId: sProv.tvdb,
-          seriesTmdbId: sProv.tmdb,
-          episodeTvdbId: epProv.tvdb,
-          episodeTmdbId: epProv.tmdb,
-          status: 'missing_tvdb',
-        });
-        continue;
-      }
-
-      const resolved = defaultAnimeResolver.resolveEpisode(
-        {
-          tvdbId,
-          tmdbId,
-          anilistId,
-        },
+    if (!tvdbId) {
+      unresolvedEpisodes.push({
+        seriesName,
         seasonNumber,
         episodeNumber,
-      );
-
-      if (resolved?.isSkipped) {
-        skippedCount++;
-        continue;
-      }
-
-      const hasAniList = Boolean(resolved?.anilist?.mediaId) || Boolean(resolved?.skipAniList);
-
-      if (hasAniList) {
-        // Matched or intentionally skipped! Exclude from output as requested.
-        if (resolved?.skipAniList) {
-          skippedCount++;
-        } else {
-          fullyMatchedCount++;
-        }
-      } else {
-        unresolvedEpisodes.push({
-          seriesName,
-          seasonNumber,
-          episodeNumber,
-          episodeName,
-          seriesTvdbId: sProv.tvdb,
-          seriesTmdbId: sProv.tmdb,
-          episodeTvdbId: epProv.tvdb,
-          episodeTmdbId: epProv.tmdb,
-          status: !sProv.tvdb ? 'missing_tvdb' : 'missing_anilist',
-          resolvedAniListId: resolved?.anilist?.mediaId,
-          resolvedAniListEpisode: resolved?.anilist?.episodeNumber,
-        });
-      }
+        episodeName,
+        seriesTvdbId: sProv.tvdb,
+        seriesTmdbId: sProv.tmdb,
+        episodeTvdbId: epProv.tvdb,
+        episodeTmdbId: epProv.tmdb,
+        status: 'missing_tvdb',
+      });
+      continue;
     }
 
-    startIndex += items.length;
-    process.stdout.write(
-      `   Audited ${startIndex} / ${totalEpisodes || startIndex} episodes (${fullyMatchedCount} matched, ${unresolvedEpisodes.length} unresolved)...\r`,
+    const resolved = defaultAnimeResolver.resolveEpisode(
+      { tvdbId, tmdbId, siloSeriesId: sId },
+      seasonNumber,
+      episodeNumber,
     );
 
-    if (items.length < pageSize) {
-      break;
+    if (resolved?.isSkipped) {
+      skippedCount++;
+      continue;
+    }
+
+    const hasAniList = Boolean(resolved?.anilist?.mediaId) || Boolean(resolved?.skipAniList);
+    if (hasAniList) {
+      if (resolved?.skipAniList) skippedCount++;
+      else fullyMatchedCount++;
+    } else {
+      unresolvedEpisodes.push({
+        seriesName,
+        seasonNumber,
+        episodeNumber,
+        episodeName,
+        seriesTvdbId: sProv.tvdb,
+        seriesTmdbId: sProv.tmdb,
+        episodeTvdbId: epProv.tvdb,
+        episodeTmdbId: epProv.tmdb,
+        status: !sProv.tvdb ? 'missing_tvdb' : 'missing_anilist',
+        resolvedAniListId: resolved?.anilist?.mediaId,
+        resolvedAniListEpisode: resolved?.anilist?.episodeNumber,
+      });
     }
   }
 
-  process.stdout.write('\n');
-
-  // Group by series
   const seriesGroups = new Map<string, SeriesSummary>();
   let missingAniListCount = 0;
   let missingTvdbCount = 0;
@@ -380,9 +267,9 @@ export const runAudit = async () => {
 
   const report: AuditReport = {
     generatedAt: new Date().toISOString(),
-    libraryName: targetFolder.Name,
+    libraryName: targetLibrary.name,
     summary: {
-      totalEpisodesAudited: startIndex,
+      totalEpisodesAudited: episodes.length,
       totalFullyMatched: fullyMatchedCount,
       totalSkipped: skippedCount,
       totalUnresolved: unresolvedEpisodes.length,
@@ -437,8 +324,7 @@ export const runAudit = async () => {
         list.push(ep);
       }
 
-      const sortedSeasons = Array.from(bySeason.keys()).sort((a, b) => a - b);
-      for (const seasonNum of sortedSeasons) {
+      for (const seasonNum of Array.from(bySeason.keys()).sort((a, b) => a - b)) {
         const seasonKey = String(seasonNum);
         let season = show.seasons[seasonKey];
         if (!season) {
@@ -447,8 +333,9 @@ export const runAudit = async () => {
         }
         if (!season.episodes) season.episodes = {};
 
-        const eps = bySeason.get(seasonNum) || [];
-        eps.sort((a, b) => a.episodeNumber - b.episodeNumber);
+        const eps = (bySeason.get(seasonNum) || []).sort(
+          (a, b) => a.episodeNumber - b.episodeNumber,
+        );
 
         for (const ep of eps) {
           const epKey = String(ep.episodeNumber);
@@ -469,16 +356,13 @@ export const runAudit = async () => {
   }
 
   console.log('\n================ AUDIT SUMMARY ================');
-  console.log(`Total episodes scanned:       ${startIndex}`);
+  console.log(`Total episodes scanned:       ${episodes.length}`);
   console.log(`Fully matched (excluded):     ${fullyMatchedCount}`);
   console.log(`Total unresolved saved:       ${unresolvedEpisodes.length}`);
   console.log(`  - Missing AniList:          ${missingAniListCount}`);
-  console.log(`  - Missing TVDB in Jellyfin: ${missingTvdbCount}`);
+  console.log(`  - Missing TVDB in Silo:     ${missingTvdbCount}`);
   console.log(`Affected series:              ${unresolvedBySeries.length}`);
   console.log(`Report written to:            ${resolvedOutputPath}`);
-  if (generateTemplate) {
-    console.log(`Overrides template:           ${resolve('mapping-overrides.json')}`);
-  }
   console.log('================================================\n');
 };
 

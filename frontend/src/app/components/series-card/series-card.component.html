@@ -39,12 +39,12 @@
           >
             TMDB {{ tmdbIdValue() }} ↗
           </a>
-        } @else if (tvdbId().startsWith('jf-')) {
-          <span class="badge badge-jf" matTooltip="Jellyfin Series ID">
-            JF {{ tvdbId().replace('jf-', '') }}
+        } @else if (tvdbId().startsWith('silo-')) {
+          <span class="badge badge-silo" matTooltip="Silo Content ID">
+            SILO {{ tvdbId().replace('silo-', '') }}
           </span>
         } @else {
-          <span class="badge badge-jf">
+          <span class="badge badge-silo">
             ID {{ tvdbId() }}
           </span>
         }
@@ -97,7 +97,7 @@
         mat-stroked-button
         class="header-btn"
         [disabled]="isSyncing()"
-        matTooltip="Sync this series from Jellyfin"
+        matTooltip="Sync this series from Silo"
         (click)="syncSeries.emit(tvdbId())"
       >
         @if (isSyncing()) {

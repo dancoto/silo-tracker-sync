@@ -8,8 +8,8 @@ import {
 import {
   loadCatalog,
   pruneSparseOverrides,
-  syncJellyfinCatalog,
-  syncJellyfinSeries,
+  syncSiloCatalog,
+  syncSiloSeries,
   type AnimeCatalog,
   type CatalogSyncOptions,
 } from './catalog';
@@ -46,7 +46,7 @@ export const handleGetOverrides = async (): Promise<Response> => {
     }
   }
 
-  // Load Jellyfin anime catalog
+  // Load Silo anime catalog
   const catalogData = loadCatalog();
   const catalogShows: AnimeCatalog = { ...catalogData.shows };
 
@@ -207,13 +207,13 @@ export const handleSyncCatalog = async (req: Request): Promise<Response> => {
       autoMapSequentialOverrides: options?.autoMapSequentialOverrides !== false,
     };
 
-    const summary = await syncJellyfinCatalog(effectiveOptions);
+    const summary = await syncSiloCatalog(effectiveOptions);
     return Response.json({
       success: true,
       summary,
     });
   } catch (err) {
-    console.error('Error during Jellyfin catalog sync:', err);
+    console.error('Error during Silo catalog sync:', err);
     return Response.json(
       { error: err instanceof Error ? err.message : String(err) },
       { status: 500 },
@@ -274,7 +274,7 @@ export const handleSyncSeries = async (req: Request): Promise<Response> => {
       return Response.json({ error: 'Missing tvdbId parameter' }, { status: 400 });
     }
 
-    const summary = await syncJellyfinSeries(body.tvdbId, {
+    const summary = await syncSiloSeries(body.tvdbId, {
       customCatalogPath: body.customCatalogPath,
       customOverridesPath: body.customOverridesPath,
       pruneDeletedOverrides: true,
@@ -335,7 +335,7 @@ export const handleSyncSeries = async (req: Request): Promise<Response> => {
       official: officialForShow,
     });
   } catch (err) {
-    console.error('Error syncing series from Jellyfin:', err);
+    console.error('Error syncing series from Silo:', err);
     return Response.json(
       { error: err instanceof Error ? err.message : String(err) },
       { status: 500 },

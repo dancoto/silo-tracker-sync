@@ -28,7 +28,7 @@ describe('Prune Orphaned Overrides Engine', () => {
     // - Show 295897 (Bikini Warriors): Season 0 has episodes 2, 3 (deleted), 13 (real)
     // - Show 70861 (Love Hina): Season 1 has episode 25 (deleted)
     // - Show 82310 (Princess Lover): Season 0 has episode 1 (real)
-    // - Show 999999 (Offline show not in Jellyfin): Season 1 has episode 1
+    // - Show 999999 (Offline show not in Silo): Season 1 has episode 1
     const mockOverrides: any = {
       '295897': {
         title: 'Bikini Warriors',
@@ -152,7 +152,7 @@ describe('Prune Orphaned Overrides Engine', () => {
     expect(updatedOverrides['82310']).toBeDefined();
     expect(updatedOverrides['82310'].seasons['0'].episodes['1']).toBeDefined();
 
-    // Offline show (not in Jellyfin catalog) should be preserved
+    // Offline show (not in Silo catalog) should be preserved
     expect(updatedOverrides['999999']).toBeDefined();
 
     // Cleanup backup file

@@ -48,7 +48,7 @@ export const initCatalogDb = (db: Database): void => {
       tvdb_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       tmdb_id TEXT,
-      jellyfin_series_id TEXT,
+      silo_series_id TEXT,
       is_movie INTEGER DEFAULT 0,
       is_private INTEGER DEFAULT 0,
       library_name TEXT,
@@ -72,7 +72,7 @@ export const initCatalogDb = (db: Database): void => {
       season_number INTEGER NOT NULL,
       episode_number INTEGER NOT NULL,
       name TEXT,
-      jellyfin_episode_id TEXT,
+      silo_episode_id TEXT,
       tvdb_episode_id TEXT,
       location_type TEXT,
       path TEXT,
@@ -89,8 +89,25 @@ export const initCatalogDb = (db: Database): void => {
     );
   `);
 
-  db.run('CREATE INDEX IF NOT EXISTS idx_shows_jf ON catalog_shows(jellyfin_series_id);');
-  db.run('CREATE INDEX IF NOT EXISTS idx_episodes_jf ON catalog_episodes(jellyfin_episode_id);');
+  // Auto-migrate legacy column names if upgrading an existing SQLite database
+  const showCols = (db.query('PRAGMA table_info(catalog_shows)').all() as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+  if (showCols.includes('jellyfin_series_id') && !showCols.includes('silo_series_id')) {
+    db.run('DROP INDEX IF EXISTS idx_shows_jf;');
+    db.run('ALTER TABLE catalog_shows RENAME COLUMN jellyfin_series_id TO silo_series_id;');
+  }
+
+  const epCols = (db.query('PRAGMA table_info(catalog_episodes)').all() as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+  if (epCols.includes('jellyfin_episode_id') && !epCols.includes('silo_episode_id')) {
+    db.run('DROP INDEX IF EXISTS idx_episodes_jf;');
+    db.run('ALTER TABLE catalog_episodes RENAME COLUMN jellyfin_episode_id TO silo_episode_id;');
+  }
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_shows_silo ON catalog_shows(silo_series_id);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_episodes_silo ON catalog_episodes(silo_episode_id);');
   db.run('CREATE INDEX IF NOT EXISTS idx_episodes_sync ON catalog_episodes(last_seen_sync);');
   db.run('CREATE INDEX IF NOT EXISTS idx_shows_sync ON catalog_shows(last_seen_sync);');
 };
@@ -100,12 +117,12 @@ const insertCatalogData = (db: Database, data: CatalogData): void => {
     "INSERT INTO catalog_meta (key, value) VALUES ('last_updated', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
   const insShow = db.prepare(`
-    INSERT INTO catalog_shows (tvdb_id, title, tmdb_id, jellyfin_series_id, is_movie, is_private, library_name, last_seen_sync)
+    INSERT INTO catalog_shows (tvdb_id, title, tmdb_id, silo_series_id, is_movie, is_private, library_name, last_seen_sync)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(tvdb_id) DO UPDATE SET
       title = excluded.title,
       tmdb_id = excluded.tmdb_id,
-      jellyfin_series_id = excluded.jellyfin_series_id,
+      silo_series_id = excluded.silo_series_id,
       is_movie = excluded.is_movie,
       is_private = excluded.is_private,
       library_name = excluded.library_name,
@@ -119,11 +136,11 @@ const insertCatalogData = (db: Database, data: CatalogData): void => {
       last_seen_sync = excluded.last_seen_sync
   `);
   const insEp = db.prepare(`
-    INSERT INTO catalog_episodes (tvdb_id, season_number, episode_number, name, jellyfin_episode_id, tvdb_episode_id, location_type, path, exists_flag, last_seen_sync)
+    INSERT INTO catalog_episodes (tvdb_id, season_number, episode_number, name, silo_episode_id, tvdb_episode_id, location_type, path, exists_flag, last_seen_sync)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(tvdb_id, season_number, episode_number) DO UPDATE SET
       name = excluded.name,
-      jellyfin_episode_id = excluded.jellyfin_episode_id,
+      silo_episode_id = excluded.silo_episode_id,
       tvdb_episode_id = excluded.tvdb_episode_id,
       location_type = excluded.location_type,
       path = excluded.path,
@@ -149,7 +166,7 @@ const insertCatalogData = (db: Database, data: CatalogData): void => {
         show.tvdbId,
         show.title,
         show.tmdbId ?? null,
-        show.jellyfinSeriesId ?? null,
+        show.siloSeriesId ?? null,
         show.isMovie ? 1 : 0,
         show.isPrivate ? 1 : 0,
         show.libraryName ?? null,
@@ -165,7 +182,7 @@ const insertCatalogData = (db: Database, data: CatalogData): void => {
             season.seasonNumber,
             ep.episodeNumber,
             ep.name ?? null,
-            ep.jellyfinEpisodeId ?? null,
+            ep.siloEpisodeId ?? null,
             ep.tvdbEpisodeId ?? null,
             ep.locationType ?? null,
             ep.path ?? null,
@@ -249,7 +266,7 @@ export const loadCatalogFromDb = (customPath?: string): CatalogData => {
     tvdb_id: string;
     title: string;
     tmdb_id: string | null;
-    jellyfin_series_id: string | null;
+    silo_series_id: string | null;
     is_movie: number;
     is_private: number;
     library_name: string | null;
@@ -260,7 +277,7 @@ export const loadCatalogFromDb = (customPath?: string): CatalogData => {
       tvdbId: s.tvdb_id,
       title: s.title,
       tmdbId: s.tmdb_id ?? undefined,
-      jellyfinSeriesId: s.jellyfin_series_id ?? undefined,
+      siloSeriesId: s.silo_series_id ?? undefined,
       isMovie: s.is_movie === 1 ? true : undefined,
       isPrivate: s.is_private === 1 ? true : undefined,
       libraryName: s.library_name ?? undefined,
@@ -290,7 +307,7 @@ export const loadCatalogFromDb = (customPath?: string): CatalogData => {
     season_number: number;
     episode_number: number;
     name: string | null;
-    jellyfin_episode_id: string | null;
+    silo_episode_id: string | null;
     tvdb_episode_id: string | null;
     location_type: string | null;
     path: string | null;
@@ -309,7 +326,7 @@ export const loadCatalogFromDb = (customPath?: string): CatalogData => {
     season.episodes[String(ep.episode_number)] = {
       episodeNumber: ep.episode_number,
       name: ep.name ?? undefined,
-      jellyfinEpisodeId: ep.jellyfin_episode_id ?? undefined,
+      siloEpisodeId: ep.silo_episode_id ?? undefined,
       tvdbEpisodeId: ep.tvdb_episode_id ?? undefined,
       locationType: ep.location_type ?? undefined,
       path: ep.path ?? undefined,
@@ -332,7 +349,7 @@ export const getSingleShowFromDb = (tvdbId: string, customPath?: string): Catalo
     tvdb_id: string;
     title: string;
     tmdb_id: string | null;
-    jellyfin_series_id: string | null;
+    silo_series_id: string | null;
     is_movie: number;
     is_private: number;
     library_name: string | null;
@@ -344,7 +361,7 @@ export const getSingleShowFromDb = (tvdbId: string, customPath?: string): Catalo
     tvdbId: s.tvdb_id,
     title: s.title,
     tmdbId: s.tmdb_id ?? undefined,
-    jellyfinSeriesId: s.jellyfin_series_id ?? undefined,
+    siloSeriesId: s.silo_series_id ?? undefined,
     isMovie: s.is_movie === 1 ? true : undefined,
     isPrivate: s.is_private === 1 ? true : undefined,
     libraryName: s.library_name ?? undefined,
@@ -368,7 +385,7 @@ export const getSingleShowFromDb = (tvdbId: string, customPath?: string): Catalo
     season_number: number;
     episode_number: number;
     name: string | null;
-    jellyfin_episode_id: string | null;
+    silo_episode_id: string | null;
     tvdb_episode_id: string | null;
     location_type: string | null;
     path: string | null;
@@ -385,7 +402,7 @@ export const getSingleShowFromDb = (tvdbId: string, customPath?: string): Catalo
     season.episodes[String(ep.episode_number)] = {
       episodeNumber: ep.episode_number,
       name: ep.name ?? undefined,
-      jellyfinEpisodeId: ep.jellyfin_episode_id ?? undefined,
+      siloEpisodeId: ep.silo_episode_id ?? undefined,
       tvdbEpisodeId: ep.tvdb_episode_id ?? undefined,
       locationType: ep.location_type ?? undefined,
       path: ep.path ?? undefined,
@@ -401,12 +418,12 @@ export const saveSingleShowToDb = (show: CatalogShow, customPath?: string): void
   const syncId = Date.now();
 
   const insShow = db.prepare(`
-    INSERT INTO catalog_shows (tvdb_id, title, tmdb_id, jellyfin_series_id, is_movie, is_private, library_name, last_seen_sync)
+    INSERT INTO catalog_shows (tvdb_id, title, tmdb_id, silo_series_id, is_movie, is_private, library_name, last_seen_sync)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(tvdb_id) DO UPDATE SET
       title = excluded.title,
       tmdb_id = excluded.tmdb_id,
-      jellyfin_series_id = excluded.jellyfin_series_id,
+      silo_series_id = excluded.silo_series_id,
       is_movie = excluded.is_movie,
       is_private = excluded.is_private,
       library_name = excluded.library_name,
@@ -422,11 +439,11 @@ export const saveSingleShowToDb = (show: CatalogShow, customPath?: string): void
   `);
 
   const insEp = db.prepare(`
-    INSERT INTO catalog_episodes (tvdb_id, season_number, episode_number, name, jellyfin_episode_id, tvdb_episode_id, location_type, path, exists_flag, last_seen_sync)
+    INSERT INTO catalog_episodes (tvdb_id, season_number, episode_number, name, silo_episode_id, tvdb_episode_id, location_type, path, exists_flag, last_seen_sync)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(tvdb_id, season_number, episode_number) DO UPDATE SET
       name = excluded.name,
-      jellyfin_episode_id = excluded.jellyfin_episode_id,
+      silo_episode_id = excluded.silo_episode_id,
       tvdb_episode_id = excluded.tvdb_episode_id,
       location_type = excluded.location_type,
       path = excluded.path,
@@ -445,7 +462,7 @@ export const saveSingleShowToDb = (show: CatalogShow, customPath?: string): void
       show.tvdbId,
       show.title,
       show.tmdbId ?? null,
-      show.jellyfinSeriesId ?? null,
+      show.siloSeriesId ?? null,
       show.isMovie ? 1 : 0,
       show.isPrivate ? 1 : 0,
       show.libraryName ?? null,
@@ -465,7 +482,7 @@ export const saveSingleShowToDb = (show: CatalogShow, customPath?: string): void
           season.seasonNumber,
           ep.episodeNumber,
           ep.name ?? null,
-          ep.jellyfinEpisodeId ?? null,
+          ep.siloEpisodeId ?? null,
           ep.tvdbEpisodeId ?? null,
           ep.locationType ?? null,
           ep.path ?? null,

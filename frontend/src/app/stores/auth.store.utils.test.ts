@@ -14,33 +14,36 @@ describe('AuthStore Utils', () => {
     });
 
     it('returns false for regular users', () => {
-      expect(isCustomUser('daniel')).toBe(false);
+      expect(isCustomUser('1:p-owner')).toBe(false);
       expect(isCustomUser('')).toBe(false);
     });
   });
 
   describe('resolveTargetUsername', () => {
-    it('returns trimmed custom username when custom user is selected', () => {
-      expect(resolveTargetUsername('__custom__', '  customUser123  ')).toBe('customUser123');
+    it('returns trimmed custom key when custom user is selected', () => {
+      expect(resolveTargetUsername('__custom__', '  1:p-custom  ')).toBe('1:p-custom');
     });
 
-    it('returns selected user directly when not custom user', () => {
-      expect(resolveTargetUsername('alice', 'bob')).toBe('alice');
+    it('returns selected profile key directly when not custom user', () => {
+      expect(resolveTargetUsername('1:p-owner', 'bob')).toBe('1:p-owner');
     });
   });
 
   describe('resolveDefaultUser', () => {
-    it('returns first Jellyfin user if none is currently selected', () => {
-      const jellyfinUsers = [{ id: '1', name: 'JellyfinAdmin' }, { id: '2', name: 'User2' }];
-      expect(resolveDefaultUser('', jellyfinUsers)).toBe('JellyfinAdmin');
+    it('returns first Silo profile key if none is currently selected', () => {
+      const siloProfiles = [
+        { id: '1:p-owner', name: 'daniel' },
+        { id: '1:p-kids', name: 'daniel (Kids)' },
+      ];
+      expect(resolveDefaultUser('', siloProfiles)).toBe('1:p-owner');
     });
 
-    it('preserves currently selected user if already set', () => {
-      const jellyfinUsers = [{ id: '1', name: 'JellyfinAdmin' }];
-      expect(resolveDefaultUser('alice', jellyfinUsers)).toBe('alice');
+    it('preserves currently selected profile key if already set', () => {
+      const siloProfiles = [{ id: '1:p-owner', name: 'daniel' }];
+      expect(resolveDefaultUser('2:p-alice', siloProfiles)).toBe('2:p-alice');
     });
 
-    it('returns empty string if no Jellyfin users available and none selected', () => {
+    it('returns empty string if no Silo profiles available and none selected', () => {
       expect(resolveDefaultUser('', [])).toBe('');
       expect(resolveDefaultUser('', undefined)).toBe('');
     });
@@ -48,11 +51,11 @@ describe('AuthStore Utils', () => {
 
   describe('URL Generators', () => {
     it('generates correct Simkl login URL with URI encoding', () => {
-      expect(getSimklAuthUrl('daniel+test')).toBe('/auth/login?username=daniel%2Btest');
+      expect(getSimklAuthUrl('1:p-owner')).toBe('/auth/login?username=1%3Ap-owner');
     });
 
     it('generates correct AniList login URL with URI encoding', () => {
-      expect(getAniListAuthUrl('user name')).toBe('/auth/anilist/login?username=user%20name');
+      expect(getAniListAuthUrl('1:p kids')).toBe('/auth/anilist/login?username=1%3Ap%20kids');
     });
   });
 });

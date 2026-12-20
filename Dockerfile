@@ -13,8 +13,8 @@ FROM oven/bun:1-alpine
 # Install timezone data
 RUN apk add --no-cache tzdata
 
-# Create /config and app directories with proper permissions for the bun user
-RUN mkdir -p /config /usr/src/app && chown -R bun:bun /config /usr/src/app
+# Create /config subdirectories and app directory with proper permissions for the bun user
+RUN mkdir -p /config/cache /config/data /usr/src/app && chown -R bun:bun /config /usr/src/app
 
 # Set working directory inside the container
 WORKDIR /usr/src/app

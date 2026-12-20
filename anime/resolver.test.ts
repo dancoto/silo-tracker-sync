@@ -407,11 +407,11 @@ describe('Overrides & Fallback Precedence', () => {
         title: 'Explicitly Unmapped Movie',
         seasons: { '0': { episodes: { '1': { anilistId: null } } } },
       },
-      'jf-skip-movie': {
+      'silo-skip-movie': {
         title: 'Fully Skipped Movie',
         seasons: { '0': { episodes: { '1': { skip: true } } } },
       },
-      'jf-skip-al-movie': {
+      'silo-skip-al-movie': {
         title: 'AniList Skipped Movie',
         seasons: { '0': { episodes: { '1': { skipAniList: true } } } },
       },
@@ -427,12 +427,12 @@ describe('Overrides & Fallback Precedence', () => {
     expect(unmapped?.source).toBe('overrides');
 
     // skip: true should set both isSkipped and skipAniList
-    const fullSkip = resolver.resolveMovie({ jellyfinSeriesId: 'skip-movie' });
+    const fullSkip = resolver.resolveMovie({ siloSeriesId: 'skip-movie' });
     expect(fullSkip?.isSkipped).toBe(true);
     expect(fullSkip?.skipAniList).toBe(true);
 
     // skipAniList: true should set skipAniList without isSkipped
-    const alSkip = resolver.resolveMovie({ jellyfinSeriesId: 'skip-al-movie' });
+    const alSkip = resolver.resolveMovie({ siloSeriesId: 'skip-al-movie' });
     expect(alSkip?.isSkipped).toBeUndefined();
     expect(alSkip?.skipAniList).toBe(true);
   });

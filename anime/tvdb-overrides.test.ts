@@ -217,10 +217,10 @@ describe('TVDB Overrides Index & Resolver Integration', () => {
     }
   });
 
-  test('should support fallback candidate keys like tmdb- and jf- in hasShow and getEpisodeOverride', () => {
+  test('should support fallback candidate keys like tmdb- and silo- in hasShow and getEpisodeOverride', () => {
     const rawOverrides: RawTvdbOverrides = {
-      'jf-series-xyz': {
-        title: 'Jellyfin Only Private Show',
+      'silo-series-xyz': {
+        title: 'Silo Only Private Show',
         seasons: {
           '1': {
             episodes: {
@@ -235,12 +235,12 @@ describe('TVDB Overrides Index & Resolver Integration', () => {
     };
 
     const index = TvdbOverridesIndex.parse(rawOverrides);
-    expect(index.hasShow('jf-series-xyz')).toBe(true);
-    expect(index.hasShow(['unknown-tvdb', 'tmdb-12345', 'jf-series-xyz'])).toBe(true);
+    expect(index.hasShow('silo-series-xyz')).toBe(true);
+    expect(index.hasShow(['unknown-tvdb', 'tmdb-12345', 'silo-series-xyz'])).toBe(true);
     expect(index.hasShow(['unknown-tvdb', 'tmdb-12345'])).toBe(false);
 
     const override = index.getEpisodeOverride(
-      ['unknown-tvdb', 'tmdb-12345', 'jf-series-xyz'],
+      ['unknown-tvdb', 'tmdb-12345', 'silo-series-xyz'],
       1,
       1,
     );

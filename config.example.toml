@@ -1,26 +1,30 @@
-[jellyfin]
-url = "http://jellyfin.local:8096"
-token = "YOUR_JELLYFIN_API_KEY"
+[silo]
+url = "http://silo.local:8080"
+api_key = "sa_YOUR_SILO_ADMIN_ACCOUNT_API_KEY"
+# Optional: Shared secret validated against X-Webhook-Secret from silo-plugin-tracker-webhook
+# webhook_secret = "YOUR_SHARED_WEBHOOK_SECRET"
 # Optional: Explicitly define anime libraries (defaults to any library containing "Anime")
 # anime_libraries = ["Anime", "Anime Movies"]
 # Optional: Private anime libraries (synced exclusively to AniList with private: true; never sent to Simkl)
 # private_anime_libraries = ["Other Anime", "Other Anime Movies"]
 # Optional: Exclude specific libraries completely from webhook processing
 # excluded_libraries = ["Home Videos", "Photos"]
-# Optional: Continuous sync debouncing when new items are added
-# [jellyfin.continuous_sync]
+# Optional: Continuous sync debouncing when items/libraries change in Silo
+# [silo.continuous_sync]
 # enabled = true
-# debounce_ms = 5000
+# debounce_ms = 20000
 
 [simkl]
-app_name = "YourAppName"
+app_name = "silo-tracker-sync"
 client_id = "YOUR_SIMKL_CLIENT_ID"
 client_secret = "YOUR_SIMKL_CLIENT_SECRET"
 # Optional: Set explicit callback URL (default: http://<host>:3000/auth/callback)
 # redirect_uri = "http://your-server-ip:3000/auth/callback"
 
 [simkl.users]
-your_jellyfin_username = "YOUR_SIMKL_USER_TOKEN"
+# Populated automatically via the Web Dashboard at http://localhost:3000/
+# Profile keys with colons must be quoted in TOML, e.g.:
+# "1:p-owner" = "YOUR_SIMKL_USER_TOKEN"
 
 [anilist]
 # Optional: Create an AniList developer client at https://anilist.co/settings/developer
@@ -30,7 +34,7 @@ your_jellyfin_username = "YOUR_SIMKL_USER_TOKEN"
 # redirect_uri = "http://your-server-ip:3000/auth/anilist/callback"
 
 [anilist.users]
-# your_jellyfin_username = "YOUR_ANILIST_USER_TOKEN"
+# "1:p-owner" = "YOUR_ANILIST_USER_TOKEN"
 
 [apprise]
 url = "http://apprise.local:8001/notify/apprise"

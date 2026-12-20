@@ -119,7 +119,7 @@
         mat-stroked-button
         class="ctrl-btn"
         [disabled]="isSyncing()"
-        matTooltip="Scan Jellyfin anime libraries and refresh catalog cache"
+        matTooltip="Scan Silo anime libraries and refresh catalog cache"
         (click)="syncLibrary.emit()"
       >
         @if (isSyncing()) {

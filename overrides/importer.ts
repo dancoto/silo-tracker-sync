@@ -6,7 +6,12 @@ import {
   type RawSeasonOverride,
   type RawTvdbOverrides,
 } from '../anime/tvdb-overrides';
-import { isAnimeLibrary, isExcludedLibrary } from '../jellyfin/normalizer';
+import {
+  defaultSiloClient,
+  isAnimeLibrary,
+  isExcludedLibrary,
+  type SiloAdminCatalogItem,
+} from '../silo';
 import { appConfig } from '../shared/config';
 import { logger } from '../shared/logger';
 
@@ -26,32 +31,18 @@ export interface ImportOptions {
   customOverridesPath?: string;
 }
 
-interface JellyfinItem {
-  Id: string;
-  Name?: string;
-  SeriesId?: string;
-  SeriesName?: string;
-  IndexNumber?: number;
-  ParentIndexNumber?: number;
-  ProviderIds?: Record<string, string>;
-  LocationType?: string;
-  Path?: string;
-  Container?: string;
-}
-
-export const importJellyfinAnimeMappings = async (
+export const importSiloAnimeMappings = async (
   options?: ImportOptions,
 ): Promise<ImportSummary> => {
-  const jellyfinConfig = appConfig.jellyfin;
-  if (!jellyfinConfig?.url || !jellyfinConfig?.token) {
-    throw new Error('Jellyfin is not configured in config.toml (missing url or token).');
+  const siloConfig = appConfig.silo;
+  if (!siloConfig?.url || !siloConfig?.api_key) {
+    throw new Error('Silo is not configured in config.toml (missing url or api_key).');
   }
 
   const filePath = TvdbOverridesIndex.getFilePath(options?.customOverridesPath);
   let currentOverrides: RawTvdbOverrides = {};
   let backupPath: string | undefined;
 
-  // 1. Read existing mapping-overrides.json if it exists
   if (existsSync(filePath)) {
     try {
       const content = readFileSync(filePath, 'utf-8');
@@ -62,32 +53,23 @@ export const importJellyfinAnimeMappings = async (
     }
   }
 
-  const headers = {
-    Authorization: `MediaBrowser Token="${jellyfinConfig.token}"`,
-    Accept: 'application/json',
-  };
+  const libraries = await defaultSiloClient.getLibraries({ forceRefresh: true });
+  const enabledLibraries = libraries.filter((lib) => lib.enabled !== false);
 
-  // 2. Fetch virtual folders and identify anime libraries
-  const vFoldersRes = await fetch(`${jellyfinConfig.url}/Library/VirtualFolders`, { headers });
-  if (!vFoldersRes.ok) {
-    throw new Error(`Failed to fetch Jellyfin virtual folders: HTTP ${vFoldersRes.status}`);
-  }
-  const vFolders = (await vFoldersRes.json()) as Array<{ Name: string; ItemId: string }>;
-
-  let targetFolders = vFolders.filter((f) => isAnimeLibrary(f.Name));
+  let targetLibraries = enabledLibraries.filter((lib) => isAnimeLibrary(lib.name));
   if (options?.libraryNames && options.libraryNames.length > 0) {
     const selected = options.libraryNames.map((n) => n.toLowerCase());
-    targetFolders = vFolders.filter(
-      (f) => selected.includes(f.Name.toLowerCase()) && !isExcludedLibrary(f.Name),
+    targetLibraries = enabledLibraries.filter(
+      (lib) => selected.includes(lib.name.toLowerCase()) && !isExcludedLibrary(lib.name),
     );
   }
 
-  if (targetFolders.length === 0) {
-    throw new Error('No anime libraries found matching criteria in Jellyfin.');
+  if (targetLibraries.length === 0) {
+    throw new Error('No anime libraries found matching criteria in Silo.');
   }
 
   const summary: ImportSummary = {
-    librariesScanned: targetFolders.map((f) => f.Name),
+    librariesScanned: targetLibraries.map((l) => l.name),
     totalSeriesScanned: 0,
     totalEpisodesScanned: 0,
     totalMoviesScanned: 0,
@@ -97,125 +79,77 @@ export const importJellyfinAnimeMappings = async (
     backupPath,
   };
 
-  // Ensure default anime resolver is initialized
   await defaultAnimeResolver.initialize();
 
-  // 3. Process each anime library
-  for (const folder of targetFolders) {
-    logger.info(`[Importer] Scanning anime library "${folder.Name}"...`);
+  for (const lib of targetLibraries) {
+    logger.info(`[Importer] Scanning Silo anime library "${lib.name}"...`);
+    const libType = (lib.type ?? '').toLowerCase();
+    const scanSeriesAndEpisodes = libType !== 'movies' && libType !== 'movie';
+    const scanMovies = libType !== 'series' && libType !== 'tv';
 
-    // Fetch all series in this library
-    const seriesUrl = new URL('/Items', jellyfinConfig.url);
-    seriesUrl.searchParams.set('parentId', folder.ItemId);
-    seriesUrl.searchParams.set('recursive', 'true');
-    seriesUrl.searchParams.set('includeItemTypes', 'Series');
-    seriesUrl.searchParams.set('fields', 'ProviderIds,Name');
-
-    const seriesRes = await fetch(seriesUrl.toString(), { headers });
-    let seriesList: JellyfinItem[] = [];
-    if (seriesRes.ok) {
-      const data = (await seriesRes.json()) as { Items?: JellyfinItem[] };
-      seriesList = data.Items ?? [];
-    }
-
-    // Fetch all episodes in this library
-    const episodesUrl = new URL('/Items', jellyfinConfig.url);
-    episodesUrl.searchParams.set('parentId', folder.ItemId);
-    episodesUrl.searchParams.set('recursive', 'true');
-    episodesUrl.searchParams.set('includeItemTypes', 'Episode');
-    episodesUrl.searchParams.set(
-      'fields',
-      'ProviderIds,Name,IndexNumber,ParentIndexNumber,SeriesName,SeriesId,LocationType,Path',
-    );
-
-    const episodesRes = await fetch(episodesUrl.toString(), { headers });
-    let episodesList: JellyfinItem[] = [];
-    if (episodesRes.ok) {
-      const data = (await episodesRes.json()) as { Items?: JellyfinItem[] };
-      episodesList = data.Items ?? [];
-    }
-
-    // Fetch all standalone movies in this library (e.g. Anime Movies folder)
-    const moviesUrl = new URL('/Items', jellyfinConfig.url);
-    moviesUrl.searchParams.set('parentId', folder.ItemId);
-    moviesUrl.searchParams.set('recursive', 'true');
-    moviesUrl.searchParams.set('includeItemTypes', 'Movie');
-    moviesUrl.searchParams.set('fields', 'ProviderIds,Name');
-
-    const moviesRes = await fetch(moviesUrl.toString(), { headers });
-    let moviesList: JellyfinItem[] = [];
-    if (moviesRes.ok) {
-      const data = (await moviesRes.json()) as { Items?: JellyfinItem[] };
-      moviesList = data.Items ?? [];
-    }
+    const seriesList = scanSeriesAndEpisodes
+      ? await defaultSiloClient.listLibraryItems(lib.id, 'series')
+      : [];
+    const episodesList = scanSeriesAndEpisodes
+      ? await defaultSiloClient.listLibraryItems(lib.id, 'episode')
+      : [];
+    const moviesList = scanMovies
+      ? await defaultSiloClient.listLibraryItems(lib.id, 'movie')
+      : [];
 
     summary.totalSeriesScanned += seriesList.length;
     summary.totalEpisodesScanned += episodesList.length;
     summary.totalMoviesScanned += moviesList.length;
 
-    // Group episodes by SeriesId
-    const episodesBySeries = new Map<string, JellyfinItem[]>();
+    const episodesBySeries = new Map<string, SiloAdminCatalogItem[]>();
     for (const ep of episodesList) {
-      const sId = ep.SeriesId || '';
+      const sId = ep.series_id || '';
       if (!episodesBySeries.has(sId)) {
         episodesBySeries.set(sId, []);
       }
       episodesBySeries.get(sId)!.push(ep);
     }
 
-    // 4. Merge Series & Episodes into overrides
     for (const series of seriesList) {
-      const eps = episodesBySeries.get(series.Id) ?? [];
+      const eps = episodesBySeries.get(series.content_id) ?? [];
 
-      // Determine TVDB ID from series or episodes
-      const sProv = series.ProviderIds ?? {};
-      let tvdbId = sProv.Tvdb || sProv.tvdb;
+      let tvdbId = series.tvdb_id || undefined;
       if (!tvdbId) {
         for (const ep of eps) {
-          const epProv = ep.ProviderIds ?? {};
-          if (epProv.Tvdb || epProv.tvdb) {
-            tvdbId = epProv.Tvdb || epProv.tvdb;
+          if (ep.tvdb_id) {
+            tvdbId = ep.tvdb_id;
             break;
           }
         }
       }
 
-      const tmdbId = sProv.Tmdb || sProv.tmdb;
+      const tmdbId = series.tmdb_id || undefined;
       const showKey = tvdbId
         ? String(tvdbId).trim()
         : tmdbId
           ? `tmdb-${String(tmdbId).trim()}`
-          : `jf-${String(series.Id).trim()}`;
+          : `silo-${String(series.content_id).trim()}`;
 
       let show = currentOverrides[showKey];
       if (!show) {
         show = {
-          title: series.Name,
-          tmdbId: sProv.Tmdb || sProv.tmdb,
+          title: series.title,
+          tmdbId,
           seasons: {},
         };
         currentOverrides[showKey] = show;
         summary.showsAdded++;
       } else {
-        if (!show.title && series.Name) show.title = series.Name;
-        if (!show.tmdbId && (sProv.Tmdb || sProv.tmdb)) {
-          show.tmdbId = sProv.Tmdb || sProv.tmdb;
-        }
+        if (!show.title && series.title) show.title = series.title;
+        if (!show.tmdbId && tmdbId) show.tmdbId = tmdbId;
         if (!show.seasons) show.seasons = {};
       }
 
       const seasons = show.seasons as Record<string, RawSeasonOverride>;
 
       for (const ep of eps) {
-        const seasonNum = ep.ParentIndexNumber ?? 1;
-        const epNum = ep.IndexNumber ?? 1;
-
-        // Exclude specials (Season 0) that do not exist in Jellyfin (virtual / missing)
-        const isVirtualSpecial =
-          seasonNum === 0 && (ep.LocationType === 'Virtual' || (!ep.Path && !ep.Container));
-        if (isVirtualSpecial) {
-          continue;
-        }
+        const seasonNum = ep.season_number ?? 1;
+        const epNum = ep.episode_number ?? 1;
 
         const seasonKey = String(seasonNum);
         const epKey = String(epNum);
@@ -231,15 +165,13 @@ export const importJellyfinAnimeMappings = async (
 
         const existingEp = season.episodes[epKey];
         if (existingEp) {
-          // CRITICAL: PRESERVE EXISTING MANUAL OVERRIDE!
           summary.preservedManualEpisodes++;
-          if (!existingEp.name && ep.Name) {
-            existingEp.name = ep.Name;
+          if (!existingEp.name && ep.title) {
+            existingEp.name = ep.title;
           }
         } else {
-          // New episode added to overrides index
           const newEp: RawEpisodeOverride = {
-            name: ep.Name ?? `Episode ${epNum}`,
+            name: ep.title || `Episode ${epNum}`,
           };
           season.episodes[epKey] = newEp;
           summary.episodesAdded++;
@@ -247,31 +179,27 @@ export const importJellyfinAnimeMappings = async (
       }
     }
 
-    // 5. Merge Movies into overrides (Season 0, Episode 1)
     for (const movie of moviesList) {
-      const mProv = movie.ProviderIds ?? {};
-      const tvdbId = mProv.Tvdb || mProv.tvdb;
-      const tmdbId = mProv.Tmdb || mProv.tmdb;
+      const tvdbId = movie.tvdb_id || undefined;
+      const tmdbId = movie.tmdb_id || undefined;
       const showKey = tvdbId
         ? String(tvdbId).trim()
         : tmdbId
           ? `tmdb-${String(tmdbId).trim()}`
-          : `jf-${String(movie.Id).trim()}`;
+          : `silo-${String(movie.content_id).trim()}`;
 
       let show = currentOverrides[showKey];
       if (!show) {
         show = {
-          title: movie.Name,
-          tmdbId: mProv.Tmdb || mProv.tmdb,
+          title: movie.title,
+          tmdbId,
           seasons: {},
         };
         currentOverrides[showKey] = show;
         summary.showsAdded++;
       } else {
-        if (!show.title && movie.Name) show.title = movie.Name;
-        if (!show.tmdbId && (mProv.Tmdb || mProv.tmdb)) {
-          show.tmdbId = mProv.Tmdb || mProv.tmdb;
-        }
+        if (!show.title && movie.title) show.title = movie.title;
+        if (!show.tmdbId && tmdbId) show.tmdbId = tmdbId;
         if (!show.seasons) show.seasons = {};
       }
 
@@ -288,19 +216,18 @@ export const importJellyfinAnimeMappings = async (
       const existingEp = season0.episodes['1'];
       if (existingEp) {
         summary.preservedManualEpisodes++;
-        if (!existingEp.name && movie.Name) {
-          existingEp.name = movie.Name;
+        if (!existingEp.name && movie.title) {
+          existingEp.name = movie.title;
         }
       } else {
         season0.episodes['1'] = {
-          name: movie.Name ?? 'Movie',
+          name: movie.title || 'Movie',
         };
         summary.episodesAdded++;
       }
     }
   }
 
-  // 6. Back up existing file and save updated mapping-overrides.json
   if (existsSync(filePath)) {
     try {
       backupPath = filePath.replace(/\.json$/, `.backup.${Date.now()}.json`);
@@ -317,7 +244,6 @@ export const importJellyfinAnimeMappings = async (
     `[Importer] Successfully saved merged overrides to ${filePath} (${summary.showsAdded} shows added, ${summary.episodesAdded} episodes added, ${summary.preservedManualEpisodes} manual mappings preserved)`,
   );
 
-  // 7. Reload AnimeResolver indices with new overrides
   try {
     await defaultAnimeResolver.initialize();
     logger.info('[Importer] Reloaded AnimeResolver indices with updated mapping overrides.');
