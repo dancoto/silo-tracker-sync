@@ -10,7 +10,7 @@
       <div class="modal-header">
         <div class="modal-title-row">
           <mat-icon class="header-icon">sync</mat-icon>
-          <h3 id="bulkImportTitle">Jellyfin Library Sync & Catalog Scan</h3>
+          <h3 id="bulkImportTitle">Silo Library Sync & Catalog Scan</h3>
         </div>
         <button mat-icon-button (click)="handleClose()" aria-label="Close dialog">
           <mat-icon>close</mat-icon>
@@ -21,7 +21,7 @@
         @if (!summaryResult() && !isLoading()) {
           <div>
             <p class="desc">
-              Scans your configured Jellyfin server anime libraries, builds the local catalog cache,
+              Scans your configured Silo server anime libraries, builds the local catalog cache,
               and detects added or removed episodes and series.
             </p>
 
@@ -33,7 +33,7 @@
                 Clean up deleted / moved episodes from overrides
               </mat-checkbox>
               <p class="option-hint">
-                Automatically prunes custom overrides for episodes that no longer exist on disk or in Jellyfin.
+                Automatically prunes custom overrides for episodes that no longer exist on disk or in Silo.
               </p>
             </div>
           </div>
@@ -42,7 +42,7 @@
         @if (isLoading()) {
           <div class="loading-state">
             <mat-progress-spinner mode="indeterminate" diameter="36" />
-            <p>Scanning Jellyfin anime libraries...</p>
+            <p>Scanning Silo anime libraries...</p>
           </div>
         }
 
@@ -50,7 +50,7 @@
           <div class="result-box">
             <div class="result-title">
               <mat-icon class="success-icon">check_circle</mat-icon>
-              <h4>Jellyfin Library Scanned Successfully!</h4>
+              <h4>Silo Library Scanned Successfully!</h4>
             </div>
             <div class="stats-summary">
               <div><strong>Shows in Catalog:</strong> {{ summary.catalogShowsCount }}</div>

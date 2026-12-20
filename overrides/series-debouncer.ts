@@ -1,11 +1,16 @@
-import { defaultJellyfinClient } from '../jellyfin';
+import { defaultSiloClient } from '../silo';
 import { appConfig } from '../shared/config';
 import { logger } from '../shared/logger';
-import { syncJellyfinSeries, type SeriesSyncSummary } from './catalog';
+import {
+  syncSiloCatalog,
+  syncSiloSeries,
+  type CatalogSyncSummary,
+  type SeriesSyncSummary,
+} from './catalog';
 
 export interface SeriesSyncQueueItem {
   tvdbId?: string;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   seriesName?: string;
   itemType?: 'Episode' | 'Movie' | 'Series' | 'Other';
   libraryName?: string;
@@ -17,7 +22,7 @@ export interface SeriesSyncQueueItem {
 export interface PendingSeriesSync {
   key: string;
   tvdbId?: string;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   seriesName?: string;
   itemType?: 'Episode' | 'Movie' | 'Series' | 'Other';
   libraryName?: string;
@@ -27,64 +32,90 @@ export interface PendingSeriesSync {
   customOverridesPath?: string;
 }
 
+export interface LibrarySyncQueueItem {
+  libraryId?: string;
+  libraryName: string;
+  debounceMs?: number;
+  customCatalogPath?: string;
+  customOverridesPath?: string;
+}
+
+interface PendingLibrarySync {
+  key: string;
+  libraryId?: string;
+  libraryName: string;
+  eventCount: number;
+  timer?: ReturnType<typeof setTimeout>;
+  customCatalogPath?: string;
+  customOverridesPath?: string;
+}
+
 const pendingQueue = new Map<string, PendingSeriesSync>();
+const pendingLibraryQueue = new Map<string, PendingLibrarySync>();
 export const DEFAULT_DEBOUNCE_MS = 20000; // 20 seconds default debounce for batch season/episode drops
 
-let activeSyncSeries = syncJellyfinSeries;
+let activeSyncSeries = syncSiloSeries;
+let activeSyncCatalog = syncSiloCatalog;
 
-export const setSeriesSyncRunner = (runner: typeof syncJellyfinSeries): void => {
+export const setSeriesSyncRunner = (runner: typeof syncSiloSeries): void => {
   activeSyncSeries = runner;
 };
 
 export const resetSeriesSyncRunner = (): void => {
-  activeSyncSeries = syncJellyfinSeries;
+  activeSyncSeries = syncSiloSeries;
+};
+
+export const setCatalogSyncRunner = (runner: typeof syncSiloCatalog): void => {
+  activeSyncCatalog = runner;
+};
+
+export const resetCatalogSyncRunner = (): void => {
+  activeSyncCatalog = syncSiloCatalog;
 };
 
 /**
  * Returns the effective key for debouncing a series sync.
- * Favors TVDB ID (`tvdb:<id>`), falling back to Jellyfin ID (`jf:<id>`).
+ * Favors TVDB ID (`tvdb:<id>`), falling back to Silo content ID (`silo:<id>`).
  */
-export const getSeriesSyncKey = (tvdbId?: string, jellyfinSeriesId?: string): string | null => {
+export const getSeriesSyncKey = (tvdbId?: string, siloSeriesId?: string): string | null => {
   if (tvdbId) return `tvdb:${tvdbId}`;
-  if (jellyfinSeriesId) return `jf:${jellyfinSeriesId}`;
+  if (siloSeriesId) return `silo:${siloSeriesId}`;
   return null;
 };
 
 /**
  * Enqueues a series or movie to be synced after a trailing debounce window.
- * Repeated calls for the same series (e.g. 12-episode batch) reset the timer,
- * ensuring only one library scan occurs once all files are indexed.
  */
 export const enqueueSeriesSync = (item: SeriesSyncQueueItem): void => {
-  if (appConfig?.jellyfin?.continuous_sync?.enabled === false) {
+  if (appConfig?.silo?.continuous_sync?.enabled === false) {
     logger.debug('[ContinuousSync] Continuous sync is disabled in config. Ignoring item.');
     return;
   }
 
-  const key = getSeriesSyncKey(item.tvdbId, item.jellyfinSeriesId);
+  const key = getSeriesSyncKey(item.tvdbId, item.siloSeriesId);
   if (!key) {
     logger.warn(
-      `[ContinuousSync] Cannot enqueue series sync for "${item.seriesName ?? 'unknown'}": missing both TVDB ID and Jellyfin Series ID.`,
+      `[ContinuousSync] Cannot enqueue series sync for "${item.seriesName ?? 'unknown'}": missing both TVDB ID and Silo Series ID.`,
     );
     return;
   }
 
-  // Check if there was an earlier entry keyed by Jellyfin ID that now has a resolved TVDB ID
-  if (item.tvdbId && item.jellyfinSeriesId) {
-    const jfKey = `jf:${item.jellyfinSeriesId}`;
-    const existingJf = pendingQueue.get(jfKey);
-    if (existingJf && jfKey !== key) {
-      if (existingJf.timer) {
-        clearTimeout(existingJf.timer);
-        existingJf.timer = undefined;
+  // Upgrade earlier silo:<id> entry if TVDB ID is now known
+  if (item.tvdbId && item.siloSeriesId) {
+    const siloKey = `silo:${item.siloSeriesId}`;
+    const existingSilo = pendingQueue.get(siloKey);
+    if (existingSilo && siloKey !== key) {
+      if (existingSilo.timer) {
+        clearTimeout(existingSilo.timer);
+        existingSilo.timer = undefined;
       }
-      pendingQueue.delete(jfKey);
+      pendingQueue.delete(siloKey);
       const existingTvdb = pendingQueue.get(key);
       if (existingTvdb) {
-        existingTvdb.eventCount += existingJf.eventCount;
+        existingTvdb.eventCount += existingSilo.eventCount;
       } else {
         pendingQueue.set(key, {
-          ...existingJf,
+          ...existingSilo,
           key,
           tvdbId: item.tvdbId,
         });
@@ -101,7 +132,7 @@ export const enqueueSeriesSync = (item: SeriesSyncQueueItem): void => {
     existing.eventCount += 1;
     if (item.seriesName) existing.seriesName = item.seriesName;
     if (item.tvdbId) existing.tvdbId = item.tvdbId;
-    if (item.jellyfinSeriesId) existing.jellyfinSeriesId = item.jellyfinSeriesId;
+    if (item.siloSeriesId) existing.siloSeriesId = item.siloSeriesId;
     if (item.libraryName) existing.libraryName = item.libraryName;
     if (item.itemType) existing.itemType = item.itemType;
     if (item.customCatalogPath) existing.customCatalogPath = item.customCatalogPath;
@@ -110,7 +141,7 @@ export const enqueueSeriesSync = (item: SeriesSyncQueueItem): void => {
     pendingQueue.set(key, {
       key,
       tvdbId: item.tvdbId,
-      jellyfinSeriesId: item.jellyfinSeriesId,
+      siloSeriesId: item.siloSeriesId,
       seriesName: item.seriesName,
       itemType: item.itemType,
       libraryName: item.libraryName,
@@ -123,7 +154,7 @@ export const enqueueSeriesSync = (item: SeriesSyncQueueItem): void => {
   const entry = pendingQueue.get(key)!;
   const configuredDebounce =
     item.debounceMs ??
-    appConfig?.jellyfin?.continuous_sync?.debounce_ms ??
+    appConfig?.silo?.continuous_sync?.debounce_ms ??
     (process.env.NODE_ENV === 'test' ? 0 : DEFAULT_DEBOUNCE_MS);
 
   if (configuredDebounce <= 0) {
@@ -136,6 +167,84 @@ export const enqueueSeriesSync = (item: SeriesSyncQueueItem): void => {
         logger.error(`[ContinuousSync] Error executing debounced flush for "${key}":`, err);
       });
     }, configuredDebounce);
+  }
+};
+
+/**
+ * Enqueues a debounced anime library catalog sync (triggered by Silo's `catalog.library.changed`).
+ */
+export const enqueueLibrarySync = (item: LibrarySyncQueueItem): void => {
+  if (appConfig?.silo?.continuous_sync?.enabled === false) {
+    logger.debug('[ContinuousSync] Continuous sync is disabled in config. Ignoring library change.');
+    return;
+  }
+
+  const key = `lib:${item.libraryName.toLowerCase()}`;
+  const existing = pendingLibraryQueue.get(key);
+  if (existing) {
+    if (existing.timer) {
+      clearTimeout(existing.timer);
+      existing.timer = undefined;
+    }
+    existing.eventCount += 1;
+    if (item.libraryId) existing.libraryId = item.libraryId;
+    if (item.customCatalogPath) existing.customCatalogPath = item.customCatalogPath;
+    if (item.customOverridesPath) existing.customOverridesPath = item.customOverridesPath;
+  } else {
+    pendingLibraryQueue.set(key, {
+      key,
+      libraryId: item.libraryId,
+      libraryName: item.libraryName,
+      eventCount: 1,
+      customCatalogPath: item.customCatalogPath,
+      customOverridesPath: item.customOverridesPath,
+    });
+  }
+
+  const entry = pendingLibraryQueue.get(key)!;
+  const configuredDebounce =
+    item.debounceMs ??
+    appConfig?.silo?.continuous_sync?.debounce_ms ??
+    (process.env.NODE_ENV === 'test' ? 0 : DEFAULT_DEBOUNCE_MS);
+
+  if (configuredDebounce <= 0) {
+    flushLibrarySync(key).catch((err) => {
+      logger.error(`[ContinuousSync] Error executing immediate library flush for "${key}":`, err);
+    });
+  } else {
+    entry.timer = setTimeout(() => {
+      flushLibrarySync(key).catch((err) => {
+        logger.error(`[ContinuousSync] Error executing debounced library flush for "${key}":`, err);
+      });
+    }, configuredDebounce);
+  }
+};
+
+export const flushLibrarySync = async (key: string): Promise<CatalogSyncSummary | null> => {
+  const pending = pendingLibraryQueue.get(key);
+  if (!pending) return null;
+
+  if (pending.timer) {
+    clearTimeout(pending.timer);
+    pending.timer = undefined;
+  }
+  pendingLibraryQueue.delete(key);
+
+  logger.info(
+    `[ContinuousSync] Debounce expired for anime library "${pending.libraryName}" (${pending.eventCount} event(s)). Syncing library from Silo...`,
+  );
+
+  try {
+    return await activeSyncCatalog({
+      libraryNames: [pending.libraryName],
+      pruneDeletedOverrides: true,
+      autoMapSequentialOverrides: true,
+      customCatalogPath: pending.customCatalogPath,
+      customOverridesPath: pending.customOverridesPath,
+    });
+  } catch (err) {
+    logger.error(`[ContinuousSync] Error syncing library "${pending.libraryName}":`, err);
+    return null;
   }
 };
 
@@ -153,12 +262,11 @@ export const flushSeriesSync = async (key: string): Promise<SeriesSyncSummary | 
   pendingQueue.delete(key);
 
   let tvdbId = pending.tvdbId;
-  const jellyfinSeriesId = pending.jellyfinSeriesId;
+  const siloSeriesId = pending.siloSeriesId;
 
-  // If tvdbId was not available in webhook payload, attempt fetching from Jellyfin API
-  if (!tvdbId && jellyfinSeriesId) {
+  if (!tvdbId && siloSeriesId) {
     try {
-      const fetched = await defaultJellyfinClient.getSeriesProviderIds(jellyfinSeriesId, {
+      const fetched = await defaultSiloClient.getSeriesProviderIds(siloSeriesId, {
         forceRefresh: true,
       });
       if (fetched?.tvdb) {
@@ -166,20 +274,20 @@ export const flushSeriesSync = async (key: string): Promise<SeriesSyncSummary | 
       }
     } catch (err) {
       logger.warn(
-        `[ContinuousSync] Failed resolving provider IDs for Jellyfin item ${jellyfinSeriesId}:`,
+        `[ContinuousSync] Failed resolving provider IDs for Silo item ${siloSeriesId}:`,
         err,
       );
     }
   }
 
-  const seriesTitle = pending.seriesName ?? tvdbId ?? jellyfinSeriesId ?? 'Unknown Show';
+  const seriesTitle = pending.seriesName ?? tvdbId ?? siloSeriesId ?? 'Unknown Show';
   logger.info(
-    `[ContinuousSync] Debounce expired for "${seriesTitle}" (${pending.eventCount} event(s)). Syncing series from Jellyfin...`,
+    `[ContinuousSync] Debounce expired for "${seriesTitle}" (${pending.eventCount} event(s)). Syncing series from Silo...`,
   );
 
   try {
     const summary = await activeSyncSeries(tvdbId || '', {
-      jellyfinSeriesId,
+      siloSeriesId,
       libraryName: pending.libraryName,
       customCatalogPath: pending.customCatalogPath,
       customOverridesPath: pending.customOverridesPath,
@@ -187,7 +295,7 @@ export const flushSeriesSync = async (key: string): Promise<SeriesSyncSummary | 
 
     if (summary.deleted) {
       logger.info(
-        `[ContinuousSync] Series "${summary.title}" was marked as deleted or no longer found in Jellyfin.` +
+        `[ContinuousSync] Series "${summary.title}" was marked as deleted or no longer found in Silo.` +
           (summary.prunedOverridesCount > 0
             ? ` Pruned ${summary.prunedOverridesCount} orphaned overrides.`
             : ''),
@@ -216,12 +324,16 @@ export const flushSeriesSync = async (key: string): Promise<SeriesSyncSummary | 
 };
 
 /**
- * Flushes all pending series syncs (useful during app shutdown or tests).
+ * Flushes all pending series and library syncs (useful during app shutdown or tests).
  */
 export const flushAllPendingSeriesSync = async (): Promise<void> => {
-  const keys = Array.from(pendingQueue.keys());
-  for (const key of keys) {
+  const seriesKeys = Array.from(pendingQueue.keys());
+  for (const key of seriesKeys) {
     await flushSeriesSync(key);
+  }
+  const libraryKeys = Array.from(pendingLibraryQueue.keys());
+  for (const key of libraryKeys) {
+    await flushLibrarySync(key);
   }
 };
 
@@ -236,18 +348,24 @@ export const clearSeriesSyncQueue = (): void => {
     }
   }
   pendingQueue.clear();
+
+  for (const pending of pendingLibraryQueue.values()) {
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = undefined;
+    }
+  }
+  pendingLibraryQueue.clear();
 };
 
-/**
- * Returns the count of currently pending debounced series syncs.
- */
 export const getPendingSeriesSyncCount = (): number => {
   return pendingQueue.size;
 };
 
-/**
- * Returns the keys of currently pending debounced series syncs.
- */
 export const getPendingSeriesSyncKeys = (): string[] => {
   return Array.from(pendingQueue.keys());
+};
+
+export const getPendingLibrarySyncCount = (): number => {
+  return pendingLibraryQueue.size;
 };

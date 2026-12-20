@@ -18,9 +18,25 @@ export interface AniListTokensStatus {
 
 export interface UserStatus {
   username: string;
+  displayName?: string;
+  accountUsername?: string;
+  userId?: string;
+  profileId?: string;
+  profileName?: string;
+  isPrimary?: boolean;
   isConfigured: boolean;
   simkl: UserTokensStatus;
   anilist: AniListTokensStatus;
+}
+
+export interface SiloProfileOption {
+  id: string;
+  name: string;
+  userId?: string;
+  username?: string;
+  profileId?: string;
+  profileName?: string;
+  isPrimary?: boolean;
 }
 
 export interface ServiceAuthConfig {
@@ -33,14 +49,14 @@ export interface ServiceAuthConfig {
 export interface UsersApiResponse {
   simkl: ServiceAuthConfig;
   anilist: ServiceAuthConfig;
-  jellyfinUsers?: { id?: string; name: string }[];
+  siloProfiles?: SiloProfileOption[];
   users: UserStatus[];
 }
 
 export interface CatalogEpisode {
   episodeNumber: number;
   name?: string;
-  jellyfinEpisodeId?: string;
+  siloEpisodeId?: string;
   tvdbEpisodeId?: string;
   locationType?: string;
   path?: string;
@@ -57,7 +73,7 @@ export interface CatalogShow {
   tvdbId: string;
   title: string;
   tmdbId?: string;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   isMovie?: boolean;
   isPrivate?: boolean;
   libraryName?: string;
@@ -91,7 +107,7 @@ export type RawTvdbOverrides = Record<string, RawShowOverride>;
 export interface EffectiveEpisodeMapping {
   episodeNumber: number;
   name: string;
-  jellyfinEpisodeId?: string;
+  siloEpisodeId?: string;
   tvdbEpisodeId?: string;
   anilistId?: number | null;
   anilistEpisode?: number | null;
@@ -107,7 +123,7 @@ export interface EffectiveShowMapping {
   tvdbId: string;
   title: string;
   tmdbId?: string;
-  jellyfinSeriesId?: string;
+  siloSeriesId?: string;
   hasCustomOverride: boolean;
   hasUnmapped: boolean;
   hasSkipped: boolean;

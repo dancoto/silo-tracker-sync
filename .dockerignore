@@ -6,6 +6,12 @@ data/
 docs/
 config.toml
 config.yaml
+mapping-overrides.json
+mapping-overrides.backup.*.json
+*.db
+*.db-wal
+*.db-shm
+.agents/
 *.xml
 frontend/node_modules
 frontend/dist

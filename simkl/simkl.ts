@@ -1,4 +1,4 @@
-import type { NormalizedPlaybackEvent } from '../jellyfin/models';
+import type { NormalizedPlaybackEvent } from '../silo/models';
 import { appConfig } from '../shared/config';
 import {
   WATCH_STATUS,

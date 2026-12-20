@@ -1,4 +1,4 @@
-import { defaultJellyfinClient } from '../jellyfin';
+import { defaultSiloClient, type SiloProfileInfo } from '../silo';
 import { appConfig } from '../shared/config';
 import { validateAniListUserToken } from '../anilist/auth';
 import { refreshUserToken, validateUserToken } from '../simkl/auth';
@@ -6,28 +6,33 @@ import { getAniListRedirectUri, getRedirectUri } from './auth.routes';
 
 export const handleGetUsers = async (req: Request): Promise<Response> => {
   try {
-    let jfUsers: { id: string; name: string }[] = [];
+    let siloProfiles: SiloProfileInfo[] = [];
     try {
-      jfUsers = await defaultJellyfinClient.getUsers();
+      siloProfiles = await defaultSiloClient.getProfiles({ forceRefresh: true });
     } catch (err) {
-      console.error('Failed querying Jellyfin users for /api/users:', err);
+      console.error('Failed querying Silo profiles for /api/users:', err);
     }
-    const allUsernames = new Set<string>();
 
-    for (const u of jfUsers) {
-      allUsernames.add(u.name);
+    const profileByKey = new Map<string, SiloProfileInfo>();
+    const allKeys = new Set<string>();
+
+    for (const p of siloProfiles) {
+      profileByKey.set(p.key, p);
+      allKeys.add(p.key);
     }
-    for (const u of Object.keys(appConfig.simkl.users || {})) {
-      allUsernames.add(u);
+    for (const key of Object.keys(appConfig.simkl.users || {})) {
+      allKeys.add(key);
     }
-    for (const u of Object.keys(appConfig.anilist?.users || {})) {
-      allUsernames.add(u);
+    for (const key of Object.keys(appConfig.anilist?.users || {})) {
+      allKeys.add(key);
     }
 
     const userStatuses = await Promise.all(
-      Array.from(allUsernames).map(async (username) => {
+      Array.from(allKeys).map(async (userKey) => {
+        const profile = profileByKey.get(userKey);
+
         // Check Simkl status
-        let simklEntry = appConfig.simkl.users[username];
+        let simklEntry = appConfig.simkl.users[userKey];
         let simklStatus = {
           isConfigured: false,
           isValid: false,
@@ -46,10 +51,10 @@ export const handleGetUsers = async (req: Request): Promise<Response> => {
           ) {
             if (Date.now() + ONE_DAY_MS >= simklEntry.expires_at) {
               try {
-                await refreshUserToken(username);
-                simklEntry = appConfig.simkl.users[username];
+                await refreshUserToken(userKey);
+                simklEntry = appConfig.simkl.users[userKey];
               } catch (e) {
-                console.error(`Auto-refresh during status check failed for "${username}":`, e);
+                console.error(`Auto-refresh during status check failed for "${userKey}":`, e);
               }
             }
           }
@@ -75,7 +80,7 @@ export const handleGetUsers = async (req: Request): Promise<Response> => {
         }
 
         // Check AniList status
-        const anilistEntry = appConfig.anilist?.users?.[username];
+        const anilistEntry = appConfig.anilist?.users?.[userKey];
         let anilistStatus = {
           isConfigured: false,
           isValid: false,
@@ -104,10 +109,15 @@ export const handleGetUsers = async (req: Request): Promise<Response> => {
         }
 
         return {
-          username,
+          username: userKey,
+          displayName: profile?.displayName ?? userKey,
+          accountUsername: profile?.username,
+          userId: profile?.userId,
+          profileId: profile?.profileId,
+          profileName: profile?.profileName,
+          isPrimary: profile?.isPrimary,
           simkl: simklStatus,
           anilist: anilistStatus,
-          // Top-level backwards compatibility
           isConfigured: simklStatus.isConfigured,
           isValid: simklStatus.isValid,
           simklUsername: simklStatus.simklUsername,
@@ -134,7 +144,15 @@ export const handleGetUsers = async (req: Request): Promise<Response> => {
         hasClientSecret: Boolean(appConfig.anilist?.client_secret),
         redirectUri: anilistRedirectUri,
       },
-      jellyfinUsers: jfUsers,
+      siloProfiles: siloProfiles.map((p) => ({
+        id: p.key,
+        name: p.displayName,
+        userId: p.userId,
+        username: p.username,
+        profileId: p.profileId,
+        profileName: p.profileName,
+        isPrimary: p.isPrimary,
+      })),
       users: userStatuses,
     });
   } catch (err: any) {

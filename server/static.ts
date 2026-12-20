@@ -11,7 +11,7 @@ export const serveSpa = async (): Promise<Response> => {
     });
   }
   return new Response(
-    '<!DOCTYPE html><html><body><h1>Jellyfin Tracker Sync</h1><p>Frontend assets not built. Run <code>cd frontend && bun run build</code>.</p></body></html>',
+    '<!DOCTYPE html><html><body><h1>Silo Tracker Sync</h1><p>Frontend assets not built. Run <code>cd frontend && bun run build</code>.</p></body></html>',
     {
       status: 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8' },

@@ -44,7 +44,7 @@ describe('Catalog SQLite Database Engine', () => {
           tvdbId: '100',
           title: 'Frieren: Beyond Journey’s End',
           tmdbId: '209867',
-          jellyfinSeriesId: 'jf-frieren',
+          siloSeriesId: 'silo-frieren',
           isMovie: false,
           isPrivate: false,
           libraryName: 'Anime',
@@ -56,7 +56,7 @@ describe('Catalog SQLite Database Engine', () => {
                 '1': {
                   episodeNumber: 1,
                   name: 'The Journey’s End',
-                  jellyfinEpisodeId: 'jf-ep-1',
+                  siloEpisodeId: 'silo-ep-1',
                   tvdbEpisodeId: '9001',
                   locationType: 'FileSystem',
                   path: '/media/anime/frieren/s01e01.mkv',
@@ -84,7 +84,7 @@ describe('Catalog SQLite Database Engine', () => {
       tvdbId: '200',
       title: 'Steins;Gate',
       tmdbId: '333',
-      jellyfinSeriesId: 'jf-sg',
+      siloSeriesId: 'silo-sg',
       isMovie: false,
       seasons: {
         '1': {

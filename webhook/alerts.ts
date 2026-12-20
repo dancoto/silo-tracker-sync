@@ -1,5 +1,5 @@
 import { defaultAnimeResolver } from '../anime';
-import { type normalizeJellyfinWebhook } from '../jellyfin';
+import { type NormalizedPlaybackEvent } from '../silo';
 import { logger } from '../shared/logger';
 import { sendNotification } from '../apprise';
 
@@ -11,7 +11,7 @@ export const clearNotificationCooldowns = (): void => {
 };
 
 export const handleMissingAnimeMapping = (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   tvdbId: string | undefined,
   seasonNumber: number,
   episodeNumber: number,
@@ -24,13 +24,13 @@ export const handleMissingAnimeMapping = (
   let actionNotice = '';
 
   const tmdbId = event.seriesProviderIds?.tmdb ?? event.providerIds?.tmdb;
-  const jfId = event.seriesId ?? event.itemId;
+  const siloId = event.seriesId ?? event.itemId;
   const effectiveKey = tvdbId
     ? String(tvdbId).trim()
     : tmdbId
       ? `tmdb-${String(tmdbId).trim()}`
-      : jfId
-        ? `jf-${String(jfId).trim()}`
+      : siloId
+        ? `silo-${String(siloId).trim()}`
         : undefined;
 
   if (effectiveKey) {
@@ -55,7 +55,7 @@ export const handleMissingAnimeMapping = (
     }
   } else {
     logger.warn(
-      `[Overrides] Anime "${seriesTitle}" is missing TVDB and fallback IDs in Jellyfin. Cannot add to TVDB overrides.`,
+      `[Overrides] Anime "${seriesTitle}" is missing TVDB and fallback IDs in Silo. Cannot add to TVDB overrides.`,
     );
   }
 
@@ -67,13 +67,13 @@ export const handleMissingAnimeMapping = (
     notifiedAnimeCooldown.set(cooldownKey, now);
     sendNotification({
       title: `Missing Anime Mapping: ${seriesTitle}`,
-      body: `Show: ${seriesTitle}\nEpisode: S${seasonNumber}E${episodeNumber}\nTVDB: ${tvdbId ?? 'Not found in Jellyfin'}\nMissing: AniList${actionNotice}`,
+      body: `Show: ${seriesTitle}\nEpisode: S${seasonNumber}E${episodeNumber}\nTVDB: ${tvdbId ?? 'Not found in Silo'}\nMissing: AniList${actionNotice}`,
     });
   }
 };
 
 export const handleMissingAnimeMovieMapping = (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   tvdbId: string | undefined,
   hasAniList: boolean,
   resolved: ReturnType<typeof defaultAnimeResolver.resolveMovie>,
@@ -82,13 +82,13 @@ export const handleMissingAnimeMovieMapping = (
 
   let actionNotice = '';
   const tmdbId = event.providerIds?.tmdb;
-  const jfId = event.itemId;
+  const siloId = event.itemId;
   const effectiveKey = tvdbId
     ? String(tvdbId).trim()
     : tmdbId
       ? `tmdb-${String(tmdbId).trim()}`
-      : jfId
-        ? `jf-${String(jfId).trim()}`
+      : siloId
+        ? `silo-${String(siloId).trim()}`
         : undefined;
 
   if (effectiveKey) {
@@ -113,7 +113,7 @@ export const handleMissingAnimeMovieMapping = (
     }
   } else {
     logger.warn(
-      `[Overrides] Anime movie "${event.name}" is missing TVDB and fallback IDs in Jellyfin. Cannot add to TVDB overrides.`,
+      `[Overrides] Anime movie "${event.name}" is missing TVDB and fallback IDs in Silo. Cannot add to TVDB overrides.`,
     );
   }
 
@@ -125,14 +125,12 @@ export const handleMissingAnimeMovieMapping = (
     notifiedAnimeCooldown.set(cooldownKey, now);
     sendNotification({
       title: `Missing Anime Movie Mapping: ${event.name}`,
-      body: `Movie: ${event.name}\nTVDB: ${tvdbId ?? 'Not found in Jellyfin'}\nTMDB: ${event.providerIds?.tmdb ?? 'None'}\nMissing: AniList${actionNotice}`,
+      body: `Movie: ${event.name}\nTVDB: ${tvdbId ?? 'Not found in Silo'}\nTMDB: ${event.providerIds?.tmdb ?? 'None'}\nMissing: AniList${actionNotice}`,
     });
   }
 };
 
-export const checkAnimeMissingMappings = (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
-): void => {
+export const checkAnimeMissingMappings = (event: NormalizedPlaybackEvent): void => {
   if (event.itemType === 'Episode') {
     if (event.seasonNumber === undefined || event.episodeNumber === undefined) {
       logger.warn('Episode event is missing season or episode number.');
@@ -152,7 +150,7 @@ export const checkAnimeMissingMappings = (
           tvdbId: seriesProviderIds.tvdb,
           tmdbId: seriesProviderIds.tmdb,
           anilistId: seriesProviderIds.anilist ?? event.providerIds.anilist,
-          jellyfinSeriesId: event.seriesId ?? event.itemId,
+          siloSeriesId: event.seriesId ?? event.itemId,
         },
         event.seasonNumber,
         ep,
@@ -177,7 +175,7 @@ export const checkAnimeMissingMappings = (
       imdbId: event.providerIds.imdb,
       tvdbId: event.providerIds.tvdb,
       anilistId: event.providerIds.anilist,
-      jellyfinSeriesId: event.itemId,
+      siloSeriesId: event.itemId,
     });
 
     const hasAniList = Boolean(resolved?.anilist?.mediaId);

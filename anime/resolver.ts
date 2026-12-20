@@ -176,7 +176,7 @@ export class AnimeResolver {
     const candidateKeys = [
       series.tvdbId,
       series.tmdbId ? `tmdb-${series.tmdbId}` : undefined,
-      series.jellyfinSeriesId ? `jf-${series.jellyfinSeriesId}` : undefined,
+      series.siloSeriesId ? `silo-${series.siloSeriesId}` : undefined,
     ].filter((k): k is string => Boolean(k));
 
     const tvdbOverride = this.tvdbOverrides?.getEpisodeOverride(
@@ -326,7 +326,7 @@ export class AnimeResolver {
     const candidateKeys = [
       movie.tvdbId,
       movie.tmdbId ? `tmdb-${movie.tmdbId}` : undefined,
-      movie.jellyfinSeriesId ? `jf-${movie.jellyfinSeriesId}` : undefined,
+      movie.siloSeriesId ? `silo-${movie.siloSeriesId}` : undefined,
     ].filter((k): k is string => Boolean(k));
 
     if (this.tvdbOverrides && candidateKeys.length > 0) {

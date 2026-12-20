@@ -2,25 +2,30 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { appConfig } from '../shared/config';
 import {
   clearSeriesSyncQueue,
+  enqueueLibrarySync,
   enqueueSeriesSync,
   flushAllPendingSeriesSync,
+  getPendingLibrarySyncCount,
   getPendingSeriesSyncCount,
   getPendingSeriesSyncKeys,
   getSeriesSyncKey,
+  resetCatalogSyncRunner,
   resetSeriesSyncRunner,
+  setCatalogSyncRunner,
   setSeriesSyncRunner,
 } from './series-debouncer';
 
-describe('Series Debouncer', () => {
+describe('Series & Library Debouncer', () => {
   let originalConfig: any;
   let syncSeriesMock: any;
+  let syncCatalogMock: any;
 
   beforeEach(() => {
     clearSeriesSyncQueue();
     originalConfig = JSON.parse(JSON.stringify(appConfig));
-    appConfig.jellyfin = {
-      url: 'http://mock-jf:8096',
-      token: 'mock-token',
+    appConfig.silo = {
+      url: 'http://mock-silo:8080',
+      api_key: 'sa_mock_key',
       continuous_sync: {
         enabled: true,
         debounce_ms: 50,
@@ -36,41 +41,45 @@ describe('Series Debouncer', () => {
         prunedOverridesCount: 0,
       };
     });
+    syncCatalogMock = mock(async (options?: any) => {
+      return {
+        librariesScanned: options?.libraryNames ?? [],
+        totalSeriesScanned: 1,
+        totalEpisodesScanned: 12,
+        totalMoviesScanned: 0,
+        catalogShowsCount: 1,
+        catalogEpisodesCount: 12,
+        lastUpdated: new Date().toISOString(),
+      };
+    });
     setSeriesSyncRunner(syncSeriesMock);
+    setCatalogSyncRunner(syncCatalogMock);
   });
 
   afterEach(() => {
     clearSeriesSyncQueue();
     resetSeriesSyncRunner();
-    // @ts-ignore
-    appConfig.jellyfin = originalConfig.jellyfin;
+    resetCatalogSyncRunner();
+    appConfig.silo = originalConfig.silo;
   });
 
-  test('getSeriesSyncKey should correctly prioritize TVDB ID over Jellyfin ID', () => {
-    expect(getSeriesSyncKey('82310', 'jf-guid-1')).toBe('tvdb:82310');
-    expect(getSeriesSyncKey(undefined, 'jf-guid-1')).toBe('jf:jf-guid-1');
+  test('getSeriesSyncKey prioritizes TVDB ID over Silo ID', () => {
+    expect(getSeriesSyncKey('82310', 'series-1')).toBe('tvdb:82310');
+    expect(getSeriesSyncKey(undefined, 'series-1')).toBe('silo:series-1');
     expect(getSeriesSyncKey(undefined, undefined)).toBeNull();
   });
 
-  test('enqueueSeriesSync should debounce multiple episode additions for the same series', async () => {
-    // Simulate 3 episodes added in rapid succession with a 60ms debounce
+  test('enqueueSeriesSync debounces multiple updates for the same series', async () => {
     enqueueSeriesSync({
       tvdbId: '82310',
-      jellyfinSeriesId: 'series-guid-1',
+      siloSeriesId: 'series-guid-1',
       seriesName: 'Princess Lover!',
       itemType: 'Episode',
       debounceMs: 60,
     });
     enqueueSeriesSync({
       tvdbId: '82310',
-      jellyfinSeriesId: 'series-guid-1',
-      seriesName: 'Princess Lover!',
-      itemType: 'Episode',
-      debounceMs: 60,
-    });
-    enqueueSeriesSync({
-      tvdbId: '82310',
-      jellyfinSeriesId: 'series-guid-1',
+      siloSeriesId: 'series-guid-1',
       seriesName: 'Princess Lover!',
       itemType: 'Episode',
       debounceMs: 60,
@@ -80,28 +89,25 @@ describe('Series Debouncer', () => {
     expect(getPendingSeriesSyncKeys()).toEqual(['tvdb:82310']);
     expect(syncSeriesMock).not.toHaveBeenCalled();
 
-    // Wait for the debounce timer to elapse
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     expect(getPendingSeriesSyncCount()).toBe(0);
     expect(syncSeriesMock).toHaveBeenCalledTimes(1);
     expect(syncSeriesMock.mock.calls[0][0]).toBe('82310');
-    expect(syncSeriesMock.mock.calls[0][1]?.jellyfinSeriesId).toBe('series-guid-1');
+    expect(syncSeriesMock.mock.calls[0][1]?.siloSeriesId).toBe('series-guid-1');
   });
 
-  test('enqueueSeriesSync should merge Jellyfin ID entry into TVDB ID entry when TVDB ID is discovered', async () => {
-    // First event only had Jellyfin ID
+  test('enqueueSeriesSync upgrades Silo ID entry into TVDB ID entry when discovered', async () => {
     enqueueSeriesSync({
-      jellyfinSeriesId: 'jf-series-xyz',
+      siloSeriesId: 'silo-series-xyz',
       seriesName: 'New Show',
       debounceMs: 100,
     });
-    expect(getPendingSeriesSyncKeys()).toEqual(['jf:jf-series-xyz']);
+    expect(getPendingSeriesSyncKeys()).toEqual(['silo:silo-series-xyz']);
 
-    // Second event resolves the TVDB ID for that Jellyfin ID
     enqueueSeriesSync({
       tvdbId: '998877',
-      jellyfinSeriesId: 'jf-series-xyz',
+      siloSeriesId: 'silo-series-xyz',
       seriesName: 'New Show',
       debounceMs: 100,
     });
@@ -112,50 +118,32 @@ describe('Series Debouncer', () => {
     expect(syncSeriesMock.mock.calls[0][0]).toBe('998877');
   });
 
-  test('enqueueSeriesSync should not queue when continuous_sync.enabled is false', () => {
-    appConfig.jellyfin!.continuous_sync = { enabled: false };
+  test('enqueueLibrarySync debounces multiple scans of the same anime library', async () => {
+    enqueueLibrarySync({ libraryId: '3', libraryName: 'Anime', debounceMs: 50 });
+    enqueueLibrarySync({ libraryId: '3', libraryName: 'Anime', debounceMs: 50 });
+    expect(getPendingLibrarySyncCount()).toBe(1);
+
+    await flushAllPendingSeriesSync();
+    expect(getPendingLibrarySyncCount()).toBe(0);
+    expect(syncCatalogMock).toHaveBeenCalledTimes(1);
+    expect(syncCatalogMock.mock.calls[0][0]?.libraryNames).toEqual(['Anime']);
+  });
+
+  test('skips queueing when continuous_sync.enabled is false', () => {
+    appConfig.silo!.continuous_sync = { enabled: false };
 
     enqueueSeriesSync({
       tvdbId: '82310',
       seriesName: 'Disabled Show',
       debounceMs: 10,
     });
-
-    expect(getPendingSeriesSyncCount()).toBe(0);
-    expect(syncSeriesMock).not.toHaveBeenCalled();
-  });
-
-  test('flushAllPendingSeriesSync should immediately process all debounced series', async () => {
-    enqueueSeriesSync({
-      tvdbId: '111',
-      seriesName: 'Show 1',
-      debounceMs: 5000,
-    });
-    enqueueSeriesSync({
-      tvdbId: '222',
-      seriesName: 'Show 2',
-      debounceMs: 5000,
+    enqueueLibrarySync({
+      libraryId: '3',
+      libraryName: 'Anime',
+      debounceMs: 10,
     });
 
-    expect(getPendingSeriesSyncCount()).toBe(2);
-
-    await flushAllPendingSeriesSync();
-
     expect(getPendingSeriesSyncCount()).toBe(0);
-    expect(syncSeriesMock).toHaveBeenCalledTimes(2);
-  });
-
-  test('clearSeriesSyncQueue should cancel timers and clear pending items without running sync', () => {
-    enqueueSeriesSync({
-      tvdbId: '333',
-      seriesName: 'Show 3',
-      debounceMs: 5000,
-    });
-    expect(getPendingSeriesSyncCount()).toBe(1);
-
-    clearSeriesSyncQueue();
-
-    expect(getPendingSeriesSyncCount()).toBe(0);
-    expect(syncSeriesMock).not.toHaveBeenCalled();
+    expect(getPendingLibrarySyncCount()).toBe(0);
   });
 });

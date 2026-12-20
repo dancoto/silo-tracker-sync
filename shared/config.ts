@@ -17,18 +17,21 @@ export interface AniListConfig {
   users?: Record<string, UserTokenEntry>;
 }
 
-export type Config = {
-  jellyfin?: {
-    url: string;
-    token: string;
-    excluded_libraries?: string[];
-    anime_libraries?: string[];
-    private_anime_libraries?: string[];
-    continuous_sync?: {
-      enabled?: boolean;
-      debounce_ms?: number;
-    };
+export interface SiloConfig {
+  url: string;
+  api_key: string;
+  webhook_secret?: string;
+  excluded_libraries?: string[];
+  anime_libraries?: string[];
+  private_anime_libraries?: string[];
+  continuous_sync?: {
+    enabled?: boolean;
+    debounce_ms?: number;
   };
+}
+
+export type Config = {
+  silo?: SiloConfig;
   simkl: {
     app_name: string;
     client_id: string;
@@ -52,14 +55,14 @@ const deployedConfigPath = '/config/config.toml'; // config file when deployed t
 const localConfig = Bun.file(localConfigPath);
 const deployedConfig = Bun.file(deployedConfigPath);
 
-function validateConfig(config: any): asserts config is Config {
+export function validateConfig(config: any): asserts config is Config {
   if (!config || typeof config !== 'object') {
     throw new Error('Config is not a valid object.');
   }
 
-  if (config.jellyfin) {
-    if (!config.jellyfin.url || !config.jellyfin.token) {
-      throw new Error('Optional "jellyfin" block is present but missing "url" or "token".');
+  if (config.silo) {
+    if (!config.silo.url || !config.silo.api_key) {
+      throw new Error('Optional "silo" block is present but missing "url" or "api_key".');
     }
   }
 
@@ -127,6 +130,16 @@ const escapeRegExp = (str: string): string => {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 };
 
+const BARE_TOML_KEY = /^[A-Za-z0-9_-]+$/;
+
+export const formatTomlKey = (key: string): string => {
+  if (BARE_TOML_KEY.test(key)) {
+    return key;
+  }
+  const escaped = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${escaped}"`;
+};
+
 export const extractUserAccessToken = (entry?: UserTokenEntry): string | null => {
   if (!entry) return null;
   if (typeof entry === 'string') return entry;
@@ -135,7 +148,7 @@ export const extractUserAccessToken = (entry?: UserTokenEntry): string | null =>
 
 const saveTokenToTomlSection = async (
   sectionHeader: 'simkl.users' | 'anilist.users',
-  username: string,
+  userKey: string,
   token: UserTokenEntry,
 ): Promise<void> => {
   if (!activeConfigPath) {
@@ -155,46 +168,52 @@ const saveTokenToTomlSection = async (
     tokenValueStr = `{ ${parts.join(', ')} }`;
   }
 
+  const formattedKey = formatTomlKey(userKey);
+  const escapedBare = escapeRegExp(userKey);
+  const escapedFormatted = escapeRegExp(formattedKey);
+  const keyPattern =
+    formattedKey === userKey ? `(?:${escapedBare}|"${escapedBare}")` : `(?:${escapedFormatted}|${escapedBare})`;
+
   const escapedHeader = escapeRegExp(`[${sectionHeader}]`);
   const sectionRegex = new RegExp(`${escapedHeader}([\\s\\S]*?)(?=\\n\\[|\\s*$)`);
   const match = content.match(sectionRegex);
 
   if (match) {
-    const userLineRegex = new RegExp(`^(\\s*${escapeRegExp(username)}\\s*=\\s*).*$`, 'm');
+    const userLineRegex = new RegExp(`^(\\s*${keyPattern}\\s*=\\s*).*$`, 'm');
     if (userLineRegex.test(match[0])) {
-      const updatedSection = match[0].replace(userLineRegex, `${username} = ${tokenValueStr}`);
+      const updatedSection = match[0].replace(userLineRegex, `${formattedKey} = ${tokenValueStr}`);
       content = content.replace(sectionRegex, updatedSection);
     } else {
-      const updatedSection = `${match[0].trimEnd()}\n${username} = ${tokenValueStr}\n`;
+      const updatedSection = `${match[0].trimEnd()}\n${formattedKey} = ${tokenValueStr}\n`;
       content = content.replace(sectionRegex, updatedSection);
     }
   } else {
-    content = `${content.trimEnd()}\n\n[${sectionHeader}]\n${username} = ${tokenValueStr}\n`;
+    content = `${content.trimEnd()}\n\n[${sectionHeader}]\n${formattedKey} = ${tokenValueStr}\n`;
   }
 
   await Bun.write(activeConfigPath, content);
 };
 
-export const saveUserToken = async (username: string, token: UserTokenEntry): Promise<void> => {
-  await saveTokenToTomlSection('simkl.users', username, token);
+export const saveUserToken = async (userKey: string, token: UserTokenEntry): Promise<void> => {
+  await saveTokenToTomlSection('simkl.users', userKey, token);
   if (!appConfig.simkl.users) {
     appConfig.simkl.users = {};
   }
-  appConfig.simkl.users[username] = token;
+  appConfig.simkl.users[userKey] = token;
 };
 
 export const saveAniListUserToken = async (
-  username: string,
+  userKey: string,
   token: UserTokenEntry,
 ): Promise<void> => {
-  await saveTokenToTomlSection('anilist.users', username, token);
+  await saveTokenToTomlSection('anilist.users', userKey, token);
   if (!appConfig.anilist) {
     appConfig.anilist = { users: {} };
   }
   if (!appConfig.anilist.users) {
     appConfig.anilist.users = {};
   }
-  appConfig.anilist.users[username] = token;
+  appConfig.anilist.users[userKey] = token;
 };
 
 export { activeConfigPath, appConfig };

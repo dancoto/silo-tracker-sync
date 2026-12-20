@@ -53,7 +53,7 @@ export const getCatalogFilePath = (customPath?: string): string => {
 };
 
 /**
- * Loads the Jellyfin anime catalog from SQLite database (with automatic JSON migration if first run).
+ * Loads the Silo anime catalog from SQLite database (with automatic JSON migration if first run).
  */
 export const loadCatalog = (customPath?: string): CatalogData => {
   return loadCatalogFromDb(customPath);

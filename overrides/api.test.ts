@@ -16,7 +16,7 @@ describe('Overrides Web Endpoints', () => {
     expect(await publicIndex.exists()).toBe(true);
     const html = await publicIndex.text();
     expect(html).toContain('<app-root></app-root>');
-    expect(html).toContain('Jellyfin Tracker Sync');
+    expect(html).toContain('Silo Tracker Sync');
   });
 
   test('handleGetOverrides should return 200 with overrides, catalog, filePath, and official mappings', async () => {
@@ -63,7 +63,7 @@ describe('Overrides Web Endpoints', () => {
         body: JSON.stringify({ customCatalogPath: tempCatalogPath }),
       });
       const res = await handleSyncCatalog(req);
-      // Might succeed or fail depending on Jellyfin connectivity in mock, but should return a valid JSON response
+      // Might succeed or fail depending on Silo connectivity in mock, but should return a valid JSON response
       expect([200, 500]).toContain(res.status);
       const data = (await res.json()) as any;
       expect(data).toBeDefined();

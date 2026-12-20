@@ -153,34 +153,34 @@
     <!-- Connect User Card -->
     <mat-card appearance="outlined" class="connect-user-card">
       <mat-card-header class="card-header">
-        <mat-card-title class="card-title">🔗 Connect a Jellyfin User</mat-card-title>
-        <mat-card-subtitle class="subtitle">Quickly link any Jellyfin account or enter a custom username to authorize with Simkl or AniList.</mat-card-subtitle>
+        <mat-card-title class="card-title">🔗 Connect a Silo Profile</mat-card-title>
+        <mat-card-subtitle class="subtitle">Link any Silo household profile or enter a custom profile key to authorize with Simkl or AniList.</mat-card-subtitle>
       </mat-card-header>
       <mat-card-content>
         <form class="connect-form" (submit)="$event.preventDefault()">
           <div class="form-row">
             <mat-form-field appearance="outline" subscriptSizing="dynamic" class="flex-1">
-              <mat-label>Select Jellyfin User</mat-label>
+              <mat-label>Select Silo Profile</mat-label>
               <mat-select
                 [value]="store.selectedUser()"
                 (selectionChange)="onUserSelect($event.value)"
               >
-                @for (u of data.jellyfinUsers; track u.id || u.name) {
-                  <mat-option [value]="u.name">{{ u.name }}</mat-option>
+                @for (p of data.siloProfiles; track p.id) {
+                  <mat-option [value]="p.id">{{ p.name }}</mat-option>
                 }
-                <mat-option value="__custom__">✎ Enter custom username...</mat-option>
+                <mat-option value="__custom__">✎ Enter custom profile key or username...</mat-option>
               </mat-select>
             </mat-form-field>
 
             @if (store.isCustomUser()) {
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="flex-1">
-                <mat-label>Custom Username</mat-label>
+                <mat-label>Custom Profile Key or Username</mat-label>
                 <input
                   matInput
                   [value]="store.customUsername()"
                   (input)="onCustomUserInput($event)"
                   type="text"
-                  placeholder="e.g. daniel"
+                  placeholder="e.g. 1:p-owner or daniel"
                   autofocus
                 />
               </mat-form-field>
@@ -216,8 +216,8 @@
     <!-- Users Table Card -->
     <mat-card appearance="outlined" class="users-card">
       <mat-card-header class="card-header">
-        <mat-card-title class="card-title">Jellyfin Users & Tracker Authentication</mat-card-title>
-        <mat-card-subtitle class="subtitle">Authenticate each Jellyfin user with their respective Simkl and AniList accounts.</mat-card-subtitle>
+        <mat-card-title class="card-title">Silo Profiles & Tracker Authentication</mat-card-title>
+        <mat-card-subtitle class="subtitle">Authenticate each Silo profile with its respective Simkl and AniList accounts.</mat-card-subtitle>
         <button
           mat-stroked-button
           class="refresh-btn"
@@ -236,14 +236,14 @@
       <mat-card-content>
         @if (data.users.length === 0) {
           <div class="empty-state">
-            <p>No Jellyfin users found or unable to connect to Jellyfin server. Connect one above!</p>
+            <p>No Silo profiles found or unable to connect to Silo server. Connect one above!</p>
           </div>
         } @else {
           <div class="table-wrap">
             <table class="users-table">
               <thead>
                 <tr>
-                  <th scope="col">Jellyfin User</th>
+                  <th scope="col">Silo Profile</th>
                   <th scope="col">Simkl Status</th>
                   <th scope="col">AniList Status</th>
                   <th scope="col">Actions</th>
@@ -251,10 +251,16 @@
               </thead>
               <tbody>
                 @for (user of data.users; track user.username) {
+                  @let label = user.displayName || user.username;
                   <tr>
                     <td class="username-cell">
-                      <div class="user-avatar" aria-hidden="true">{{ user.username.slice(0, 2).toUpperCase() }}</div>
-                      <strong>{{ user.username }}</strong>
+                      <div class="user-avatar" aria-hidden="true">{{ label.slice(0, 2).toUpperCase() }}</div>
+                      <div>
+                        <strong>{{ label }}</strong>
+                        @if (user.displayName && user.displayName !== user.username) {
+                          <div class="token-meta muted">{{ user.username }}</div>
+                        }
+                      </div>
                     </td>
 
                     <!-- Simkl Cell -->
@@ -369,7 +375,7 @@
   } @else if (store.isLoading()) {
     <div class="loading-state">
       <mat-progress-spinner diameter="40" mode="indeterminate"></mat-progress-spinner>
-      <p>Querying Jellyfin API and validating tracker tokens...</p>
+      <p>Querying Silo API and validating tracker tokens...</p>
     </div>
   } @else if (store.error()) {
     <div class="empty-state">

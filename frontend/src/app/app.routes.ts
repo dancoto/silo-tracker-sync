@@ -4,7 +4,7 @@ export const routes: Routes = [
   {
     path: '',
     loadComponent: () => import('./views/auth/auth.component').then((m) => m.AuthComponent),
-    title: 'Authentication & Users - Jellyfin Tracker Sync',
+    title: 'Authentication & Profiles - Silo Tracker Sync',
   },
   {
     path: 'auth',
@@ -15,7 +15,7 @@ export const routes: Routes = [
     path: 'overrides',
     loadComponent: () =>
       import('./views/overrides/overrides.component').then((m) => m.OverridesComponent),
-    title: 'Mapping Overrides - Jellyfin Tracker Sync',
+    title: 'Mapping Overrides - Silo Tracker Sync',
   },
   {
     path: '**',

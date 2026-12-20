@@ -1,31 +1,33 @@
-import { defaultJellyfinClient, type normalizeJellyfinWebhook } from '../jellyfin';
+import { defaultSiloClient, type NormalizedPlaybackEvent } from '../silo';
 import { logger } from '../shared/logger';
 import { enqueueScrobble } from '../simkl/batcher';
 
 export interface StandardScrobbleOptions {
   debounceMs?: number;
+  userKey?: string;
 }
 
 export const enqueueStandardMovie = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   userToken: string,
   options?: StandardScrobbleOptions,
 ): Promise<void> => {
   let providerIds = { ...event.providerIds };
   if (!providerIds.tmdb && !providerIds.imdb && !providerIds.tvdb && event.itemId) {
-    logger.debug(`Querying movie provider IDs from Jellyfin API for ${event.itemId}...`);
-    const fetched = await defaultJellyfinClient.getSeriesProviderIds(event.itemId);
+    logger.debug(`Querying movie provider IDs from Silo API for ${event.itemId}...`);
+    const fetched = await defaultSiloClient.getSeriesProviderIds(event.itemId);
     if (fetched) {
       providerIds = { ...providerIds, ...fetched };
       event.providerIds = providerIds;
     }
   }
 
+  const queueKey = options?.userKey || event.userKey || event.username;
   logger.info(`Scrobbling standard movie "${event.name}" to Simkl.`);
   logger.debug('Movie IDs:', event.providerIds);
 
   await enqueueScrobble(
-    event.username,
+    queueKey,
     userToken,
     {
       kind: 'standard_movie',
@@ -41,7 +43,7 @@ export const enqueueStandardMovie = async (
 };
 
 export const enqueueStandardEpisode = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   userToken: string,
   episodeNumber: number,
   options?: StandardScrobbleOptions,
@@ -53,23 +55,22 @@ export const enqueueStandardEpisode = async (
     !seriesProviderIds.imdb &&
     event.seriesId
   ) {
-    logger.debug(
-      `Querying standard series provider IDs from Jellyfin API for ${event.seriesId}...`,
-    );
-    const fetched = await defaultJellyfinClient.getSeriesProviderIds(event.seriesId);
+    logger.debug(`Querying standard series provider IDs from Silo API for ${event.seriesId}...`);
+    const fetched = await defaultSiloClient.getSeriesProviderIds(event.seriesId);
     if (fetched) {
       seriesProviderIds = { ...seriesProviderIds, ...fetched };
     }
   }
 
   event.seriesProviderIds = seriesProviderIds;
+  const queueKey = options?.userKey || event.userKey || event.username;
   logger.info(
     `Scrobbling standard series "${event.seriesName ?? event.name}" (S${event.seasonNumber ?? 1}E${episodeNumber}) to Simkl.`,
   );
   logger.debug('Standard series IDs:', event.seriesProviderIds);
 
   await enqueueScrobble(
-    event.username,
+    queueKey,
     userToken,
     {
       kind: 'standard_episode',
@@ -88,7 +89,7 @@ export const enqueueStandardEpisode = async (
 };
 
 export const processStandardScrobble = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   simklToken: string | null,
   options?: StandardScrobbleOptions,
 ): Promise<void> => {

@@ -267,8 +267,8 @@ describe('OverridesStore Utils', () => {
     it('respects includePrivate flag in calculateStatsSummary, calculateFilterCounts, and filterAndSortShows', () => {
       const catalogWithPrivate: Record<string, CatalogShow> = {
         ...sampleCatalog,
-        'jf-private-1': {
-          tvdbId: 'jf-private-1',
+        'silo-private-1': {
+          tvdbId: 'silo-private-1',
           title: 'Private Anime',
           isPrivate: true,
           seasons: {
@@ -291,7 +291,7 @@ describe('OverridesStore Utils', () => {
 
       const showsExcluded = filterAndSortShows(catalogWithPrivate, sampleOverrides, sampleOfficial, '', 'all', 'title-asc', false);
       expect(showsExcluded.length).toBe(2);
-      expect(showsExcluded.some(([id]) => id === 'jf-private-1')).toBe(false);
+      expect(showsExcluded.some(([id]) => id === 'silo-private-1')).toBe(false);
 
       // When includePrivate = true: private show included
       const statsIncluded = calculateStatsSummary(catalogWithPrivate, sampleOverrides, sampleOfficial, true);
@@ -302,7 +302,7 @@ describe('OverridesStore Utils', () => {
 
       const showsIncluded = filterAndSortShows(catalogWithPrivate, sampleOverrides, sampleOfficial, '', 'all', 'title-asc', true);
       expect(showsIncluded.length).toBe(3);
-      expect(showsIncluded.some(([id]) => id === 'jf-private-1')).toBe(true);
+      expect(showsIncluded.some(([id]) => id === 'silo-private-1')).toBe(true);
     });
   });
 

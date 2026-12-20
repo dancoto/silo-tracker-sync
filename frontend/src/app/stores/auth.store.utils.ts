@@ -12,18 +12,18 @@ export function resolveTargetUsername(selectedUser: string, customUsername: stri
 
 export function resolveDefaultUser(
   currentSelected: string,
-  jellyfinUsers?: { id?: string; name: string }[]
+  siloProfiles?: { id: string; name: string }[],
 ): string {
-  if (!currentSelected && jellyfinUsers?.length) {
-    return jellyfinUsers[0].name;
+  if (!currentSelected && siloProfiles?.length) {
+    return siloProfiles[0].id;
   }
   return currentSelected;
 }
 
-export function getSimklAuthUrl(username: string): string {
-  return `/auth/login?username=${encodeURIComponent(username)}`;
+export function getSimklAuthUrl(userKey: string): string {
+  return `/auth/login?username=${encodeURIComponent(userKey)}`;
 }
 
-export function getAniListAuthUrl(username: string): string {
-  return `/auth/anilist/login?username=${encodeURIComponent(username)}`;
+export function getAniListAuthUrl(userKey: string): string {
+  return `/auth/anilist/login?username=${encodeURIComponent(userKey)}`;
 }

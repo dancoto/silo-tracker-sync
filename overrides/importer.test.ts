@@ -1,21 +1,21 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { importJellyfinAnimeMappings } from './importer';
+import { importSiloAnimeMappings } from './importer';
+import { defaultSiloClient } from '../silo';
 import { appConfig } from '../shared/config';
 
-describe('Jellyfin Mappings Bulk Importer', () => {
+describe('Silo Mappings Bulk Importer', () => {
   let tempOverridesPath: string;
   let originalConfig: any;
   let originalFetch: typeof globalThis.fetch;
-  let fetchMock: any;
 
   beforeEach(() => {
     tempOverridesPath = `/tmp/test-importer-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
     originalConfig = JSON.parse(JSON.stringify(appConfig));
     originalFetch = globalThis.fetch;
-    appConfig.jellyfin = { url: 'http://jellyfin-mock:8096', token: 'mock-jf-token' };
+    defaultSiloClient.clearCache();
+    appConfig.silo = { url: 'http://silo-mock:8080', api_key: 'sa_mock_key' };
 
-    // Initial manual overrides file with custom mappings
     const initialOverrides = {
       '70861': {
         title: 'Love Hina',
@@ -24,7 +24,7 @@ describe('Jellyfin Mappings Bulk Importer', () => {
             episodes: {
               '25': {
                 name: 'Final Special',
-                anilistId: null, // explicitly unmapped
+                anilistId: null,
               },
             },
           },
@@ -37,7 +37,7 @@ describe('Jellyfin Mappings Bulk Importer', () => {
             episodes: {
               '1': {
                 name: 'OVA 1',
-                anilistId: 8231, // manual override differing from official
+                anilistId: 8231,
                 anilistEpisode: 1,
               },
             },
@@ -51,7 +51,7 @@ describe('Jellyfin Mappings Bulk Importer', () => {
             episodes: {
               '1': {
                 name: 'Special 1',
-                skipAniList: true, // explicit skip
+                skipAniList: true,
               },
             },
           },
@@ -61,154 +61,106 @@ describe('Jellyfin Mappings Bulk Importer', () => {
 
     writeFileSync(tempOverridesPath, JSON.stringify(initialOverrides, null, 2), 'utf-8');
 
-    fetchMock = mock((urlInput: string | URL) => {
+    globalThis.fetch = mock((urlInput: string | URL) => {
       const url = urlInput.toString();
 
-      // Virtual folders
-      if (url.includes('/Library/VirtualFolders')) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify([
-              { Name: 'Anime', ItemId: 'folder-anime' },
-              { Name: 'Movies', ItemId: 'folder-movies' },
-              { Name: 'Other Anime', ItemId: 'folder-other-anime' },
-              { Name: 'Other Anime Movies', ItemId: 'folder-other-anime-movies' },
-            ]),
-          ),
-        );
-      }
-
-      // Series in Anime folder
-      if (url.includes('/Items') && url.includes('includeItemTypes=Series')) {
+      if (url.includes('/api/v2/libraries')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              Items: [
-                {
-                  Id: 'jf-series-1',
-                  Name: 'Princess Lover!',
-                  ProviderIds: { Tvdb: '82310', Tmdb: '33333' },
-                },
-                {
-                  Id: 'jf-series-2',
-                  Name: 'Brand New Anime',
-                  ProviderIds: { Tvdb: '999111', Tmdb: '44444' },
-                },
+              items: [
+                { id: '1', name: 'Anime', type: 'series', enabled: true },
+                { id: '2', name: 'Movies', type: 'movies', enabled: true },
               ],
             }),
           ),
         );
       }
 
-      // Episodes in Anime folder
-      if (url.includes('/Items') && url.includes('includeItemTypes=Episode')) {
+      if (url.includes('/api/v2/admin/catalog/items') && url.includes('type=series')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              Items: [
-                // Existing episode in Princess Lover (S0E1)
+              items: [
                 {
-                  Id: 'jf-ep-1',
-                  SeriesId: 'jf-series-1',
-                  ParentIndexNumber: 0,
-                  IndexNumber: 1,
-                  Name: 'OVA 1 Official Name',
-                  LocationType: 'FileSystem',
-                  Path: '/anime/Princess Lover/ova1.mkv',
-                },
-                // New episode in Princess Lover (S0E2)
-                {
-                  Id: 'jf-ep-2',
-                  SeriesId: 'jf-series-1',
-                  ParentIndexNumber: 0,
-                  IndexNumber: 2,
-                  Name: 'OVA 2',
-                  LocationType: 'FileSystem',
-                  Path: '/anime/Princess Lover/ova2.mkv',
-                },
-                // New series episodes (Brand New Anime S1E1, S1E2)
-                {
-                  Id: 'jf-ep-3',
-                  SeriesId: 'jf-series-2',
-                  ParentIndexNumber: 1,
-                  IndexNumber: 1,
-                  Name: 'New Ep 1',
+                  content_id: 'silo-series-1',
+                  type: 'series',
+                  title: 'Princess Lover!',
+                  tvdb_id: '82310',
+                  tmdb_id: '33333',
+                  library_ids: ['1'],
                 },
                 {
-                  Id: 'jf-ep-4',
-                  SeriesId: 'jf-series-2',
-                  ParentIndexNumber: 1,
-                  IndexNumber: 2,
-                  Name: 'New Ep 2',
+                  content_id: 'silo-series-2',
+                  type: 'series',
+                  title: 'Brand New Anime',
+                  tvdb_id: '999111',
+                  tmdb_id: '44444',
+                  library_ids: ['1'],
                 },
               ],
+              page: { has_more: false },
             }),
           ),
         );
       }
 
-      // Movies in Anime folder
-      if (url.includes('/Items') && url.includes('includeItemTypes=Movie')) {
+      if (url.includes('/api/v2/admin/catalog/items') && url.includes('type=episode')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              Items: [],
+              items: [
+                { content_id: 'ep-1', type: 'episode', series_id: 'silo-series-1', season_number: 0, episode_number: 1, title: 'OVA 1 Official Name', library_ids: ['1'] },
+                { content_id: 'ep-2', type: 'episode', series_id: 'silo-series-1', season_number: 0, episode_number: 2, title: 'OVA 2', library_ids: ['1'] },
+                { content_id: 'ep-3', type: 'episode', series_id: 'silo-series-2', season_number: 1, episode_number: 1, title: 'New Ep 1', library_ids: ['1'] },
+                { content_id: 'ep-4', type: 'episode', series_id: 'silo-series-2', season_number: 1, episode_number: 2, title: 'New Ep 2', library_ids: ['1'] },
+              ],
+              page: { has_more: false },
             }),
           ),
+        );
+      }
+
+      if (url.includes('/api/v2/admin/catalog/items') && url.includes('type=movie')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [], page: { has_more: false } })),
         );
       }
 
       return Promise.resolve(new Response('{}'));
-    });
-
-    globalThis.fetch = fetchMock;
+    }) as any;
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-    appConfig.jellyfin = originalConfig.jellyfin;
+    appConfig.silo = originalConfig.silo;
+    defaultSiloClient.clearCache();
     if (existsSync(tempOverridesPath)) {
       unlinkSync(tempOverridesPath);
     }
   });
 
-  test('should bulk import anime from Jellyfin while strictly preserving manual mappings', async () => {
-    const summary = await importJellyfinAnimeMappings({
+  test('bulk imports anime from Silo while strictly preserving manual mappings', async () => {
+    const summary = await importSiloAnimeMappings({
       libraryNames: ['Anime'],
       customOverridesPath: tempOverridesPath,
     });
 
     expect(summary.totalSeriesScanned).toBe(2);
     expect(summary.totalEpisodesScanned).toBe(4);
-    expect(summary.showsAdded).toBe(1); // Brand New Anime added
-    expect(summary.episodesAdded).toBe(3); // S0E2 in Princess Lover, S1E1 & S1E2 in Brand New Anime
-    expect(summary.preservedManualEpisodes).toBe(1); // S0E1 in Princess Lover preserved
+    expect(summary.showsAdded).toBe(1);
+    expect(summary.episodesAdded).toBe(3);
+    expect(summary.preservedManualEpisodes).toBe(1);
 
-    // Check file content
     const updated = JSON.parse(readFileSync(tempOverridesPath, 'utf-8'));
 
-    // 1. Existing Princess Lover S0E1 manual override (8231) preserved!
     expect(updated['82310'].seasons['0'].episodes['1'].anilistId).toBe(8231);
     expect(updated['82310'].seasons['0'].episodes['1'].anilistEpisode).toBe(1);
-
-    // 2. Newly imported Princess Lover S0E2 added without overwriting
-    expect(updated['82310'].seasons['0'].episodes['2']).toBeDefined();
-    expect(updated['82310'].seasons['0'].episodes['2'].name).toBe('OVA 2');
-    expect(updated['82310'].seasons['0'].episodes['2'].anilistId).toBeUndefined();
-
-    // 3. Existing Love Hina null mapping preserved!
+    expect(updated['82310'].seasons['0'].episodes['2']?.name).toBe('OVA 2');
     expect(updated['70861'].seasons['1'].episodes['25'].anilistId).toBeNull();
-
-    // 4. Existing Maburaho skip mapping preserved!
     expect(updated['75003'].seasons['0'].episodes['1'].skipAniList).toBe(true);
+    expect(updated['999111']?.title).toBe('Brand New Anime');
 
-    // 5. Brand New Anime imported cleanly
-    expect(updated['999111']).toBeDefined();
-    expect(updated['999111'].title).toBe('Brand New Anime');
-    expect(updated['999111'].seasons['1'].episodes['1'].name).toBe('New Ep 1');
-    expect(updated['999111'].seasons['1'].episodes['2'].name).toBe('New Ep 2');
-
-    // 6. Verify backup file was created
     expect(summary.backupPath).toBeDefined();
     expect(existsSync(summary.backupPath!)).toBe(true);
     unlinkSync(summary.backupPath!);

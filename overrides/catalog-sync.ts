@@ -1,8 +1,10 @@
 import {
+  defaultSiloClient,
   isAnimeLibrary,
   isExcludedLibrary,
   isPrivateAnimeLibrary,
-} from '../jellyfin/normalizer';
+  type SiloAdminCatalogItem,
+} from '../silo';
 import { appConfig } from '../shared/config';
 import { logger } from '../shared/logger';
 import {
@@ -23,40 +25,39 @@ import type {
 import { autoMapSequentialOverrides } from './auto-map';
 import { pruneOrphanedOverrides } from './prune';
 
+const resolveEffectiveShowKey = (item: SiloAdminCatalogItem): string => {
+  if (item.tvdb_id) return String(item.tvdb_id).trim();
+  if (item.tmdb_id) return `tmdb-${String(item.tmdb_id).trim()}`;
+  return `silo-${String(item.content_id).trim()}`;
+};
+
 /**
- * Scans Jellyfin anime libraries and updates the anime catalog cache.
+ * Scans Silo anime libraries via /api/v2/libraries and /api/v2/admin/catalog/items
+ * and updates the anime catalog cache.
  * Optionally prunes orphaned overrides and auto-maps sequential episodes in numbered seasons.
  */
-export const syncJellyfinCatalog = async (
+export const syncSiloCatalog = async (
   options?: CatalogSyncOptions,
 ): Promise<CatalogSyncSummary> => {
-  const jellyfinConfig = appConfig.jellyfin;
-  if (!jellyfinConfig?.url || !jellyfinConfig?.token) {
-    throw new Error('Jellyfin is not configured in config.toml (missing url or token).');
+  const siloConfig = appConfig.silo;
+  if (!siloConfig?.url || !siloConfig?.api_key) {
+    throw new Error('Silo is not configured in config.toml (missing url or api_key).');
   }
 
-  const headers = {
-    Authorization: `MediaBrowser Token="${jellyfinConfig.token}"`,
-    Accept: 'application/json',
-  };
+  // 1. Fetch libraries and identify anime libraries
+  const libraries = await defaultSiloClient.getLibraries({ forceRefresh: true });
+  const enabledLibraries = libraries.filter((lib) => lib.enabled !== false);
 
-  // 1. Fetch virtual folders and identify anime libraries
-  const vFoldersRes = await fetch(`${jellyfinConfig.url}/Library/VirtualFolders`, { headers });
-  if (!vFoldersRes.ok) {
-    throw new Error(`Failed to fetch Jellyfin virtual folders: HTTP ${vFoldersRes.status}`);
-  }
-  const vFolders = (await vFoldersRes.json()) as Array<{ Name: string; ItemId: string }>;
-
-  let targetFolders = vFolders.filter((f) => isAnimeLibrary(f.Name));
+  let targetLibraries = enabledLibraries.filter((lib) => isAnimeLibrary(lib.name));
   if (options?.libraryNames && options.libraryNames.length > 0) {
     const selected = options.libraryNames.map((n) => n.toLowerCase());
-    targetFolders = vFolders.filter(
-      (f) => selected.includes(f.Name.toLowerCase()) && !isExcludedLibrary(f.Name),
+    targetLibraries = enabledLibraries.filter(
+      (lib) => selected.includes(lib.name.toLowerCase()) && !isExcludedLibrary(lib.name),
     );
   }
 
-  if (targetFolders.length === 0) {
-    throw new Error('No anime libraries found matching criteria in Jellyfin.');
+  if (targetLibraries.length === 0) {
+    throw new Error('No anime libraries found matching criteria in Silo.');
   }
 
   const shows: AnimeCatalog = {};
@@ -64,206 +65,156 @@ export const syncJellyfinCatalog = async (
   let totalEpisodesScanned = 0;
   let totalMoviesScanned = 0;
 
-  for (const folder of targetFolders) {
-    logger.info(`[Catalog] Scanning anime library "${folder.Name}"...`);
+  for (const library of targetLibraries) {
+    logger.info(`[Catalog] Scanning Silo anime library "${library.name}" (ID: ${library.id})...`);
+    const isPrivate = isPrivateAnimeLibrary(library.name);
+    const libType = (library.type ?? '').toLowerCase();
+    const scanSeriesAndEpisodes = libType !== 'movies' && libType !== 'movie';
+    const scanMovies = libType !== 'series' && libType !== 'tv';
 
     // 2. Scan Series
-    const seriesUrl = new URL(`${jellyfinConfig.url}/Items`);
-    seriesUrl.searchParams.set('parentId', folder.ItemId);
-    seriesUrl.searchParams.set('includeItemTypes', 'Series');
-    seriesUrl.searchParams.set('recursive', 'true');
-    seriesUrl.searchParams.set('fields', 'ProviderIds,Name');
-
-    const seriesRes = await fetch(seriesUrl.toString(), { headers });
-    const seriesData = seriesRes.ok
-      ? ((await seriesRes.json()) as { Items?: any[] })
-      : { Items: [] };
-    const seriesItems = seriesData.Items || [];
+    const seriesItems = scanSeriesAndEpisodes
+      ? await defaultSiloClient.listLibraryItems(library.id, 'series')
+      : [];
     totalSeriesScanned += seriesItems.length;
 
-    const isPrivate = isPrivateAnimeLibrary(folder.Name);
-    const seriesMap = new Map<string, { name: string; tvdbId?: string; tmdbId?: string }>();
+    const seriesMap = new Map<string, { name: string; tvdbId: string; tmdbId?: string }>();
     for (const s of seriesItems) {
-      const p = s.ProviderIds || {};
-      const tvdb = p.Tvdb || p.TVDB;
-      const tmdb = p.Tmdb || p.TMDB;
-      const effectiveKey = tvdb
-        ? String(tvdb).trim()
-        : tmdb
-          ? `tmdb-${String(tmdb).trim()}`
-          : `jf-${String(s.Id).trim()}`;
-
-      seriesMap.set(s.Id, { name: s.Name, tvdbId: effectiveKey, tmdbId: tmdb });
+      const effectiveKey = resolveEffectiveShowKey(s);
+      seriesMap.set(s.content_id, {
+        name: s.title,
+        tvdbId: effectiveKey,
+        tmdbId: s.tmdb_id || undefined,
+      });
 
       if (!shows[effectiveKey]) {
         shows[effectiveKey] = {
           tvdbId: effectiveKey,
-          title: s.Name,
-          tmdbId: tmdb,
-          jellyfinSeriesId: s.Id,
+          title: s.title,
+          tmdbId: s.tmdb_id || undefined,
+          siloSeriesId: s.content_id,
           isPrivate,
-          libraryName: folder.Name,
+          libraryName: library.name,
           seasons: {},
         };
       } else {
         if (isPrivate) shows[effectiveKey].isPrivate = true;
-        if (!shows[effectiveKey].libraryName) shows[effectiveKey].libraryName = folder.Name;
+        if (!shows[effectiveKey].libraryName) shows[effectiveKey].libraryName = library.name;
       }
     }
 
-    // 3. Scan Episodes in batches
-    let epIndex = 0;
-    const epLimit = 500;
-    while (true) {
-      const epUrl = new URL(`${jellyfinConfig.url}/Items`);
-      epUrl.searchParams.set('parentId', folder.ItemId);
-      epUrl.searchParams.set('includeItemTypes', 'Episode');
-      epUrl.searchParams.set('recursive', 'true');
-      epUrl.searchParams.set('startIndex', String(epIndex));
-      epUrl.searchParams.set('limit', String(epLimit));
-      epUrl.searchParams.set(
-        'fields',
-        'ProviderIds,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,Name,LocationType,Path,SeasonName',
-      );
+    // 3. Scan Episodes (admin/catalog/items only returns present playable episodes)
+    const episodes = scanSeriesAndEpisodes
+      ? await defaultSiloClient.listLibraryItems(library.id, 'episode')
+      : [];
+    totalEpisodesScanned += episodes.length;
 
-      const epRes = await fetch(epUrl.toString(), { headers });
-      if (!epRes.ok) break;
-      const epData = (await epRes.json()) as { Items?: any[] };
-      const episodes = epData.Items || [];
-      if (episodes.length === 0) break;
+    for (const ep of episodes) {
+      const seasonNum = ep.season_number ?? 0;
+      const episodeNum = ep.episode_number ?? 1;
 
-      totalEpisodesScanned += episodes.length;
+      const sInfo = ep.series_id ? seriesMap.get(ep.series_id) : undefined;
+      const tvdbId =
+        sInfo?.tvdbId ||
+        (ep.tvdb_id
+          ? String(ep.tvdb_id).trim()
+          : ep.series_id
+            ? `silo-${String(ep.series_id).trim()}`
+            : undefined);
+      if (!tvdbId) continue;
 
-      for (const ep of episodes) {
-        const seasonNum = ep.ParentIndexNumber ?? 0;
-        const episodeNum = ep.IndexNumber ?? 1;
-
-        // Exclude specials (Season 0) that do not exist in Jellyfin (virtual / missing)
-        const isVirtual = ep.LocationType === 'Virtual' || (!ep.Path && !ep.Container);
-        if (seasonNum === 0 && isVirtual) {
-          continue;
-        }
-
-        const sInfo = seriesMap.get(ep.SeriesId);
-        const epP = ep.ProviderIds || {};
-        const tvdbId =
-          sInfo?.tvdbId ||
-          (epP.Tvdb || epP.TVDB
-            ? String(epP.Tvdb || epP.TVDB).trim()
-            : ep.SeriesId
-              ? `jf-${String(ep.SeriesId).trim()}`
-              : undefined);
-        if (!tvdbId) continue;
-
-        let show = shows[tvdbId];
-        if (!show) {
-          show = {
-            tvdbId,
-            title: sInfo?.name ?? ep.SeriesName ?? 'Unknown Series',
-            tmdbId: sInfo?.tmdbId,
-            jellyfinSeriesId: ep.SeriesId,
-            isPrivate,
-            libraryName: folder.Name,
-            seasons: {},
-          };
-          shows[tvdbId] = show;
-        } else {
-          if (isPrivate) show.isPrivate = true;
-          if (!show.libraryName) show.libraryName = folder.Name;
-        }
-
-        const sKey = String(seasonNum);
-        const eKey = String(episodeNum);
-
-        let season = show.seasons[sKey];
-        if (!season) {
-          season = {
-            seasonNumber: seasonNum,
-            name: ep.SeasonName || undefined,
-            episodes: {},
-          };
-          show.seasons[sKey] = season;
-        } else if (!season.name && ep.SeasonName) {
-          season.name = ep.SeasonName;
-        }
-
-        if (!season.episodes[eKey]) {
-          const isVirtual = ep.LocationType === 'Virtual' || (!ep.Path && !ep.Container);
-
-          season.episodes[eKey] = {
-            episodeNumber: episodeNum,
-            name: ep.Name,
-            jellyfinEpisodeId: ep.Id,
-            tvdbEpisodeId: epP.Tvdb || epP.TVDB,
-            locationType: ep.LocationType,
-            path: ep.Path,
-            exists: !isVirtual,
-          };
-        }
+      let show = shows[tvdbId];
+      if (!show) {
+        show = {
+          tvdbId,
+          title: sInfo?.name ?? ep.series_title ?? 'Unknown Series',
+          tmdbId: sInfo?.tmdbId,
+          siloSeriesId: ep.series_id,
+          isPrivate,
+          libraryName: library.name,
+          seasons: {},
+        };
+        shows[tvdbId] = show;
+      } else {
+        if (isPrivate) show.isPrivate = true;
+        if (!show.libraryName) show.libraryName = library.name;
       }
 
-      epIndex += episodes.length;
-      if (episodes.length < epLimit) break;
+      const sKey = String(seasonNum);
+      const eKey = String(episodeNum);
+
+      let season = show.seasons[sKey];
+      if (!season) {
+        season = {
+          seasonNumber: seasonNum,
+          episodes: {},
+        };
+        show.seasons[sKey] = season;
+      }
+
+      if (!season.episodes[eKey]) {
+        const firstVersion = ep.versions?.find((v) => v.file_path) ?? ep.versions?.[0];
+        const hasFile = ep.versions ? ep.versions.length > 0 : true;
+        season.episodes[eKey] = {
+          episodeNumber: episodeNum,
+          name: ep.title || `Episode ${episodeNum}`,
+          siloEpisodeId: ep.content_id,
+          tvdbEpisodeId: ep.tvdb_id || undefined,
+          locationType: hasFile ? 'FileSystem' : 'Virtual',
+          path: firstVersion?.file_path,
+          exists: hasFile,
+        };
+      }
     }
 
     // 4. Scan Movies
-    const movieUrl = new URL(`${jellyfinConfig.url}/Items`);
-    movieUrl.searchParams.set('parentId', folder.ItemId);
-    movieUrl.searchParams.set('includeItemTypes', 'Movie');
-    movieUrl.searchParams.set('recursive', 'true');
-    movieUrl.searchParams.set('fields', 'ProviderIds,Name');
+    const movies = scanMovies
+      ? await defaultSiloClient.listLibraryItems(library.id, 'movie')
+      : [];
+    totalMoviesScanned += movies.length;
 
-    const movieRes = await fetch(movieUrl.toString(), { headers });
-    if (movieRes.ok) {
-      const movieData = (await movieRes.json()) as { Items?: any[] };
-      const movies = movieData.Items || [];
-      totalMoviesScanned += movies.length;
+    for (const movie of movies) {
+      const effectiveKey = resolveEffectiveShowKey(movie);
 
-      for (const movie of movies) {
-        const p = movie.ProviderIds || {};
-        const tvdbId = p.Tvdb || p.TVDB;
-        const tmdbId = p.Tmdb || p.TMDB;
-        const effectiveKey = tvdbId
-          ? String(tvdbId).trim()
-          : tmdbId
-            ? `tmdb-${String(tmdbId).trim()}`
-            : `jf-${String(movie.Id).trim()}`;
+      let show = shows[effectiveKey];
+      if (!show) {
+        show = {
+          tvdbId: effectiveKey,
+          title: movie.title,
+          tmdbId: movie.tmdb_id || undefined,
+          siloSeriesId: movie.content_id,
+          isMovie: true,
+          isPrivate,
+          libraryName: library.name,
+          seasons: {},
+        };
+        shows[effectiveKey] = show;
+      } else {
+        show.isMovie = true;
+        if (isPrivate) show.isPrivate = true;
+        if (!show.libraryName) show.libraryName = library.name;
+      }
 
-        let show = shows[effectiveKey];
-        if (!show) {
-          show = {
-            tvdbId: effectiveKey,
-            title: movie.Name,
-            tmdbId: tmdbId,
-            jellyfinSeriesId: movie.Id,
-            isMovie: true,
-            isPrivate,
-            libraryName: folder.Name,
-            seasons: {},
-          };
-          shows[effectiveKey] = show;
-        } else {
-          show.isMovie = true;
-          if (isPrivate) show.isPrivate = true;
-          if (!show.libraryName) show.libraryName = folder.Name;
-        }
+      let season0 = show.seasons['0'];
+      if (!season0) {
+        season0 = {
+          seasonNumber: 0,
+          episodes: {},
+        };
+        show.seasons['0'] = season0;
+      }
 
-        let season0 = show.seasons['0'];
-        if (!season0) {
-          season0 = {
-            seasonNumber: 0,
-            episodes: {},
-          };
-          show.seasons['0'] = season0;
-        }
-
-        if (!season0.episodes['1']) {
-          season0.episodes['1'] = {
-            episodeNumber: 1,
-            name: movie.Name ?? 'Movie',
-            jellyfinEpisodeId: movie.Id,
-          };
-        }
+      if (!season0.episodes['1']) {
+        const firstVersion = movie.versions?.find((v) => v.file_path) ?? movie.versions?.[0];
+        const hasFile = movie.versions ? movie.versions.length > 0 : true;
+        season0.episodes['1'] = {
+          episodeNumber: 1,
+          name: movie.title || 'Movie',
+          siloEpisodeId: movie.content_id,
+          locationType: hasFile ? 'FileSystem' : 'Virtual',
+          path: firstVersion?.file_path,
+          exists: hasFile,
+        };
       }
     }
   }
@@ -275,9 +226,29 @@ export const syncJellyfinCatalog = async (
     }
   }
 
-  // Count catalog episodes
+  // If this was a partial library sync, merge into the existing catalog instead of overwriting other libraries
+  const isPartialLibrarySync = Boolean(options?.libraryNames && options.libraryNames.length > 0);
+  const scannedLibNamesLower = new Set(targetLibraries.map((l) => l.name.toLowerCase()));
+
+  let finalShows: AnimeCatalog = shows;
+  if (isPartialLibrarySync) {
+    const { loadCatalog } = await import('./catalog-store');
+    const existing = loadCatalog(options?.customCatalogPath);
+    const merged: AnimeCatalog = {};
+    for (const [k, existingShow] of Object.entries(existing.shows)) {
+      const existingLib = existingShow.libraryName?.toLowerCase();
+      if (!existingLib || !scannedLibNamesLower.has(existingLib)) {
+        merged[k] = existingShow;
+      }
+    }
+    for (const [k, newShow] of Object.entries(shows)) {
+      merged[k] = newShow;
+    }
+    finalShows = merged;
+  }
+
   let catalogEpisodesCount = 0;
-  for (const show of Object.values(shows)) {
+  for (const show of Object.values(finalShows)) {
     for (const season of Object.values(show.seasons)) {
       catalogEpisodesCount += Object.keys(season.episodes).length;
     }
@@ -286,7 +257,7 @@ export const syncJellyfinCatalog = async (
   const lastUpdated = new Date().toISOString();
   const catalogData: CatalogData = {
     lastUpdated,
-    shows,
+    shows: finalShows,
   };
 
   saveCatalog(catalogData, options?.customCatalogPath);
@@ -315,11 +286,11 @@ export const syncJellyfinCatalog = async (
   }
 
   const summary: CatalogSyncSummary = {
-    librariesScanned: targetFolders.map((f) => f.Name),
+    librariesScanned: targetLibraries.map((l) => l.name),
     totalSeriesScanned,
     totalEpisodesScanned,
     totalMoviesScanned,
-    catalogShowsCount: Object.keys(shows).length,
+    catalogShowsCount: Object.keys(finalShows).length,
     catalogEpisodesCount,
     lastUpdated,
     prunedOverridesCount,
@@ -328,7 +299,7 @@ export const syncJellyfinCatalog = async (
   };
 
   logger.info(
-    `[Catalog] Successfully synced Jellyfin catalog: ${summary.catalogShowsCount} shows, ${summary.catalogEpisodesCount} episodes` +
+    `[Catalog] Successfully synced Silo catalog: ${summary.catalogShowsCount} shows, ${summary.catalogEpisodesCount} episodes` +
       (prunedOverridesCount > 0 ? ` (pruned ${prunedOverridesCount} deleted overrides)` : '') +
       (autoMappedOverridesCount > 0
         ? ` (auto-mapped ${autoMappedOverridesCount} sequential overrides)`
@@ -341,102 +312,65 @@ export const syncJellyfinCatalog = async (
 let catalogSyncMutex: Promise<any> = Promise.resolve();
 
 /**
- * Scans a single anime series or movie from Jellyfin and updates it in the catalog.
- * Optionally prunes orphaned overrides for deleted episodes and auto-maps newly added
- * sequential episodes in numbered seasons.
- * Serialized via catalogSyncMutex to prevent concurrent file overwrite race conditions.
+ * Scans a single anime series or movie from Silo and updates it in the catalog.
+ * Serialized via catalogSyncMutex to prevent concurrent write race conditions.
  */
-export const syncJellyfinSeries = (
+export const syncSiloSeries = (
   tvdbId: string,
   options?: SeriesSyncOptions,
 ): Promise<SeriesSyncSummary> => {
   const execute = async (): Promise<SeriesSyncSummary> => {
-    const jellyfinConfig = appConfig.jellyfin;
-    if (!jellyfinConfig?.url || !jellyfinConfig?.token) {
-      throw new Error('Jellyfin configuration (url, token) is required for syncing series.');
+    const siloConfig = appConfig.silo;
+    if (!siloConfig?.url || !siloConfig?.api_key) {
+      throw new Error('Silo configuration (url, api_key) is required for syncing series.');
     }
-
-    const headers = {
-      Authorization: `MediaBrowser Token="${jellyfinConfig.token}"`,
-      Accept: 'application/json',
-    };
 
     const existingShow = tvdbId ? getSingleShowFromDb(tvdbId, options?.customCatalogPath) : null;
 
-    let item: any = null;
+    let item: SiloAdminCatalogItem | null = null;
 
-    // 1. If we have jellyfinSeriesId (from options or catalog or jf- key), fetch directly by ID
+    // 1. If we have a Silo content_id (from options, catalog, or silo- fallback key), fetch directly
     const targetSeriesId =
-      options?.jellyfinSeriesId ||
-      existingShow?.jellyfinSeriesId ||
-      (tvdbId?.startsWith('jf-') ? tvdbId.replace('jf-', '') : undefined);
+      options?.siloSeriesId ||
+      existingShow?.siloSeriesId ||
+      (tvdbId?.startsWith('silo-') ? tvdbId.slice('silo-'.length) : undefined);
+
     if (targetSeriesId) {
-      try {
-        const itemUrl = new URL(`${jellyfinConfig.url}/Items`);
-        itemUrl.searchParams.set('ids', targetSeriesId);
-        itemUrl.searchParams.set('fields', 'ProviderIds,Name,Path,LocationType,Type');
-        const itemRes = await fetch(itemUrl.toString(), { headers });
-        if (itemRes.ok) {
-          const itemData = (await itemRes.json()) as { Items?: any[] };
-          item = itemData.Items?.[0] || null;
-        }
-      } catch (err) {
-        logger.warn(
-          `[Catalog] Failed fetching item directly by ID ${targetSeriesId}:`,
-          err,
-        );
-      }
+      item = await defaultSiloClient.getCatalogItem(targetSeriesId, { forceRefresh: true });
     }
 
-    // 2. If not found by ID, locate item by TVDB ID in target anime libraries
+    // 2. If not found directly by content_id, locate in Silo anime libraries by TVDB/TMDB/content ID
     if (!item && tvdbId) {
-      const vFoldersRes = await fetch(`${jellyfinConfig.url}/Library/VirtualFolders`, { headers });
-      if (!vFoldersRes.ok) {
-        throw new Error(`Failed to fetch Jellyfin virtual folders: HTTP ${vFoldersRes.status}`);
-      }
-      const vFolders = (await vFoldersRes.json()) as Array<{ Name: string; ItemId: string }>;
-      const targetFolders = vFolders.filter((f) => isAnimeLibrary(f.Name));
+      const libraries = await defaultSiloClient.getLibraries({ forceRefresh: true });
+      const targetLibraries = libraries.filter(
+        (lib) => lib.enabled !== false && isAnimeLibrary(lib.name),
+      );
 
-      for (const folder of targetFolders) {
-        for (const itemType of ['Series', 'Movie']) {
-          const searchUrl = new URL(`${jellyfinConfig.url}/Items`);
-          searchUrl.searchParams.set('parentId', folder.ItemId);
-          searchUrl.searchParams.set('includeItemTypes', itemType);
-          searchUrl.searchParams.set('recursive', 'true');
-          searchUrl.searchParams.set('fields', 'ProviderIds,Name,Path,LocationType,Type');
-
-          const sRes = await fetch(searchUrl.toString(), { headers });
-          if (sRes.ok) {
-            const sData = (await sRes.json()) as { Items?: any[] };
-            const found = (sData.Items || []).find((it) => {
-              const p = it.ProviderIds || {};
-              const t = p.Tvdb || p.TVDB;
-              if (t && String(t) === String(tvdbId)) return true;
-              if (tvdbId.startsWith('tmdb-')) {
-                const tm = p.Tmdb || p.TMDB;
-                return Boolean(tm && String(tm) === tvdbId.slice('tmdb-'.length));
-              }
-              if (tvdbId.startsWith('jf-')) {
-                return Boolean(it.Id && String(it.Id) === tvdbId.slice('jf-'.length));
-              }
-              return false;
-            });
-            if (found) {
-              if (!found.Type) found.Type = itemType;
-              item = found;
-              break;
+      for (const lib of targetLibraries) {
+        for (const itemType of ['series', 'movie'] as const) {
+          const items = await defaultSiloClient.listLibraryItems(lib.id, itemType);
+          const found = items.find((it) => {
+            if (it.tvdb_id && String(it.tvdb_id) === String(tvdbId)) return true;
+            if (tvdbId.startsWith('tmdb-')) {
+              return Boolean(it.tmdb_id && String(it.tmdb_id) === tvdbId.slice('tmdb-'.length));
             }
+            if (tvdbId.startsWith('silo-')) {
+              return String(it.content_id) === tvdbId.slice('silo-'.length);
+            }
+            return false;
+          });
+          if (found) {
+            item = found;
+            break;
           }
         }
         if (item) break;
       }
     }
 
-    // 3. If item is not found in Jellyfin at all
+    // 3. If item is not found in Silo at all, mark deleted and prune
     if (!item) {
-      logger.info(
-        `[Catalog] Series TVDB ${tvdbId || targetSeriesId} was not found in Jellyfin.`,
-      );
+      logger.info(`[Catalog] Series ${tvdbId || targetSeriesId} was not found in Silo.`);
 
       if (tvdbId) {
         deleteSingleShowFromDb(tvdbId, options?.customCatalogPath);
@@ -460,111 +394,116 @@ export const syncJellyfinSeries = (
       };
     }
 
-    // 4. Construct updated CatalogShow based on item type
-    const p = item.ProviderIds || {};
-    const rawTvdb = p.Tvdb || p.TVDB;
-    const rawTmdb = p.Tmdb || p.TMDB;
-    const effectiveTvdbId = String(
-      tvdbId ||
-        rawTvdb ||
-        (rawTmdb ? `tmdb-${rawTmdb}` : (item.Id ? `jf-${item.Id}` : ''))
-    );
+    // 4. Construct updated CatalogShow
+    const effectiveTvdbId = String(tvdbId || resolveEffectiveShowKey(item));
     if (!effectiveTvdbId) {
       logger.warn(
-        `[Catalog] Item "${item.Name}" (ID: ${item.Id}) has no TVDB or fallback ID in Jellyfin. Skipping catalog sync.`,
+        `[Catalog] Item "${item.title}" (ID: ${item.content_id}) has no TVDB or fallback ID in Silo. Skipping catalog sync.`,
       );
       return {
         tvdbId: '',
-        title: item.Name,
+        title: item.title,
         deleted: false,
         totalEpisodes: 0,
         prunedOverridesCount: 0,
       };
     }
 
-    const libraryName = options?.libraryName ?? existingShow?.libraryName;
-    const isPrivate = existingShow?.isPrivate ?? (libraryName ? isPrivateAnimeLibrary(libraryName) : false);
+    const resolvedLibraryName =
+      options?.libraryName ??
+      (await defaultSiloClient.pickBestLibraryName(item.library_ids)) ??
+      existingShow?.libraryName;
+    const isPrivate =
+      existingShow?.isPrivate ??
+      (resolvedLibraryName ? isPrivateAnimeLibrary(resolvedLibraryName) : false);
 
-    const isMovie = item.Type?.toLowerCase() === 'movie';
+    const isMovie = item.type?.toLowerCase() === 'movie';
     const show: CatalogShow = {
       tvdbId: effectiveTvdbId,
-      title: item.Name,
-      tmdbId: p.Tmdb || p.TMDB,
-      jellyfinSeriesId: item.Id,
+      title: item.title,
+      tmdbId: item.tmdb_id || undefined,
+      siloSeriesId: item.content_id,
       isMovie,
       isPrivate,
-      libraryName,
+      libraryName: resolvedLibraryName,
       seasons: {},
     };
 
     if (isMovie) {
+      const firstVersion = item.versions?.find((v) => v.file_path) ?? item.versions?.[0];
+      const hasFile = item.versions ? item.versions.length > 0 : true;
       show.seasons['0'] = {
         seasonNumber: 0,
         episodes: {
           '1': {
             episodeNumber: 1,
-            name: item.Name ?? 'Movie',
-            jellyfinEpisodeId: item.Id,
+            name: item.title || 'Movie',
+            siloEpisodeId: item.content_id,
+            locationType: hasFile ? 'FileSystem' : 'Virtual',
+            path: firstVersion?.file_path,
+            exists: hasFile,
           },
         },
       };
     } else {
-      // Scan episodes for series
-      const epUrl = new URL(`${jellyfinConfig.url}/Items`);
-      epUrl.searchParams.set('parentId', item.Id);
-      epUrl.searchParams.set('includeItemTypes', 'Episode');
-      epUrl.searchParams.set('recursive', 'true');
-      epUrl.searchParams.set(
-        'fields',
-        'ProviderIds,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,Name,LocationType,Path,SeasonName',
+      // Fast path: fetch only this series' seasons & episodes instead of scanning the entire library
+      const targeted = await defaultSiloClient.getSeriesEpisodesTargeted(
+        item.content_id,
+        item.library_ids?.[0],
       );
 
-      const epRes = await fetch(epUrl.toString(), { headers });
-      const epData = epRes.ok ? ((await epRes.json()) as { Items?: any[] }) : { Items: [] };
-      const episodes = epData.Items || [];
+      let episodesToProcess: SiloAdminCatalogItem[];
+      const seasonNames = targeted?.seasonNames ?? new Map<number, string>();
 
-      for (const ep of episodes) {
-        if (ep.SeriesId && item.Id && ep.SeriesId !== item.Id) {
-          continue;
+      if (targeted) {
+        episodesToProcess = targeted.episodes;
+      } else {
+        // Fallback: scan library episodes when viewer-scoped series endpoints aren't accessible
+        const libraryIdsToScan = item.library_ids?.length
+          ? item.library_ids
+          : (await defaultSiloClient.getLibraries())
+              .filter((lib) => lib.enabled !== false && isAnimeLibrary(lib.name))
+              .map((lib) => lib.id);
+
+        episodesToProcess = [];
+        for (const libId of libraryIdsToScan) {
+          const episodes = await defaultSiloClient.listLibraryItems(libId, 'episode');
+          for (const ep of episodes) {
+            if (ep.series_id === item.content_id) {
+              episodesToProcess.push(ep);
+            }
+          }
         }
+      }
 
-        const seasonNum = ep.ParentIndexNumber ?? 0;
-        const episodeNum = ep.IndexNumber ?? 1;
-
-        // Exclude specials (Season 0) that do not exist in Jellyfin (virtual / missing)
-        const isVirtual = ep.LocationType === 'Virtual' || (!ep.Path && !ep.Container);
-        if (seasonNum === 0 && isVirtual) {
-          continue;
-        }
-
+      for (const ep of episodesToProcess) {
+        const seasonNum = ep.season_number ?? 0;
+        const episodeNum = ep.episode_number ?? 1;
         const sKey = String(seasonNum);
         const eKey = String(episodeNum);
 
         if (!show.seasons[sKey]) {
           show.seasons[sKey] = {
             seasonNumber: seasonNum,
-            name: ep.SeasonName || undefined,
+            name: seasonNames.get(seasonNum) || undefined,
             episodes: {},
           };
-        } else if (!show.seasons[sKey].name && ep.SeasonName) {
-          show.seasons[sKey].name = ep.SeasonName;
         }
 
-        const epP = ep.ProviderIds || {};
-
+        const firstVersion = ep.versions?.find((v) => v.file_path) ?? ep.versions?.[0];
+        const hasFile = ep.versions ? ep.versions.length > 0 : true;
         show.seasons[sKey].episodes[eKey] = {
           episodeNumber: episodeNum,
-          name: ep.Name,
-          jellyfinEpisodeId: ep.Id,
-          tvdbEpisodeId: epP.Tvdb || epP.TVDB,
-          locationType: ep.LocationType,
-          path: ep.Path,
-          exists: !isVirtual,
+          name: ep.title || `Episode ${episodeNum}`,
+          siloEpisodeId: ep.content_id,
+          tvdbEpisodeId: ep.tvdb_id || undefined,
+          locationType: hasFile ? 'FileSystem' : 'Virtual',
+          path: firstVersion?.file_path,
+          exists: hasFile,
         };
       }
     }
 
-    // Count total episodes
     let totalEpisodes = 0;
     for (const s of Object.values(show.seasons)) {
       totalEpisodes += Object.keys(s.episodes).length;
@@ -602,7 +541,7 @@ export const syncJellyfinSeries = (
     }
 
     logger.info(
-      `[Catalog] Successfully synced series "${show.title}" (TVDB ${effectiveTvdbId}) from Jellyfin: ${totalEpisodes} episodes` +
+      `[Catalog] Successfully synced series "${show.title}" (${effectiveTvdbId}) from Silo: ${totalEpisodes} episodes` +
         (prunedOverridesCount > 0 ? ` (pruned ${prunedOverridesCount} deleted overrides)` : '') +
         (autoMappedOverridesCount > 0
           ? ` (auto-mapped ${autoMappedOverridesCount} sequential overrides)`

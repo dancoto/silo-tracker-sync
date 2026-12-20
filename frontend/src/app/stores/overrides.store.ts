@@ -292,7 +292,7 @@ export const OverridesStore = signalStore(
                   dirtyShows: store.dirtyShows().filter((id) => id !== tvdbId),
                 });
                 showToast(
-                  'Series no longer found in Jellyfin. Removed from catalog.',
+                  'Series no longer found in Silo. Removed from catalog.',
                   'info'
                 );
               } else if (s.show) {
@@ -302,7 +302,7 @@ export const OverridesStore = signalStore(
                   : store.officialData();
 
                 patchState(store, { catalogData: cat, officialData: off });
-                let msg = `Synced "${s.title || tvdbId}" from Jellyfin! (${s.totalEpisodes} episodes)`;
+                let msg = `Synced "${s.title || tvdbId}" from Silo! (${s.totalEpisodes} episodes)`;
                 let shouldReloadOverrides = false;
                 if (s.prunedOverridesCount > 0) {
                   msg += ` Cleaned up ${s.prunedOverridesCount} deleted override(s).`;

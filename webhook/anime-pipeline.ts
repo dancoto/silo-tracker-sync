@@ -1,6 +1,6 @@
 import { defaultAnimeResolver } from '../anime';
 import { enqueueAniListScrobble } from '../anilist/scrobbler';
-import { type normalizeJellyfinWebhook } from '../jellyfin';
+import { type NormalizedPlaybackEvent } from '../silo';
 import { logger } from '../shared/logger';
 import { enqueueScrobble } from '../simkl/batcher';
 import { handleMissingAnimeMapping, handleMissingAnimeMovieMapping } from './alerts';
@@ -20,19 +20,18 @@ export interface AnimePipelineContext {
 export interface ScrobbleTokens {
   simklToken: string | null;
   anilistToken: string | null;
+  simklUserKey?: string;
+  anilistUserKey?: string;
 }
 
-export const checkIfAnimeFallback = (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
-): boolean => {
-  // Check if provider IDs or series match AniBridge
+export const checkIfAnimeFallback = (event: NormalizedPlaybackEvent): boolean => {
   if (event.itemType === 'Episode') {
     const match = defaultAnimeResolver.resolveEpisode(
       {
         tvdbId: event.seriesProviderIds.tvdb,
         tmdbId: event.seriesProviderIds.tmdb,
         anilistId: event.seriesProviderIds.anilist ?? event.providerIds.anilist,
-        jellyfinSeriesId: event.seriesId ?? event.itemId,
+        siloSeriesId: event.seriesId ?? event.itemId,
       },
       event.seasonNumber ?? 1,
       event.episodeNumber ?? 1,
@@ -45,7 +44,7 @@ export const checkIfAnimeFallback = (
       imdbId: event.providerIds.imdb,
       tvdbId: event.providerIds.tvdb,
       anilistId: event.providerIds.anilist,
-      jellyfinSeriesId: event.itemId,
+      siloSeriesId: event.itemId,
     });
     return match !== null;
   }
@@ -53,7 +52,7 @@ export const checkIfAnimeFallback = (
 };
 
 export const processAnimeEpisodeScrobble = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   tokens: ScrobbleTokens,
   context: AnimePipelineContext,
   options?: AnimePipelineOptions,
@@ -64,6 +63,8 @@ export const processAnimeEpisodeScrobble = async (
   }
 
   const { simklToken, anilistToken } = tokens;
+  const simklQueueKey = tokens.simklUserKey || event.userKey || event.username;
+  const anilistQueueKey = tokens.anilistUserKey || event.userKey || event.username;
   const { isPrivate, libraryName } = context;
   const seriesProviderIds = event.seriesProviderIds;
   logger.debug(
@@ -83,7 +84,7 @@ export const processAnimeEpisodeScrobble = async (
         tvdbId: seriesProviderIds.tvdb,
         tmdbId: seriesProviderIds.tmdb,
         anilistId: seriesProviderIds.anilist ?? event.providerIds.anilist,
-        jellyfinSeriesId: event.seriesId ?? event.itemId,
+        siloSeriesId: event.seriesId ?? event.itemId,
       },
       event.seasonNumber,
       ep,
@@ -121,7 +122,7 @@ export const processAnimeEpisodeScrobble = async (
 
           try {
             await enqueueScrobble(
-              event.username,
+              simklQueueKey,
               simklToken,
               {
                 kind: 'anime_episode',
@@ -144,11 +145,13 @@ export const processAnimeEpisodeScrobble = async (
             );
           }
         } else if (!resolved?.isSkipped) {
-          // Fallback for Simkl: No AniList ID, try TVDB/TMDB (only for regular seasons)
           console.log(
             `No AniList mapping found for anime "${event.seriesName ?? event.name}" (S${event.seasonNumber}E${ep}). Falling back to standard non-anime pipeline for Simkl.`,
           );
-          await enqueueStandardEpisode(event, simklToken, ep, options);
+          await enqueueStandardEpisode(event, simklToken, ep, {
+            ...options,
+            userKey: simklQueueKey,
+          });
         }
       }
     }
@@ -158,7 +161,7 @@ export const processAnimeEpisodeScrobble = async (
       try {
         if (resolved?.anilist) {
           await enqueueAniListScrobble(
-            event.username,
+            anilistQueueKey,
             anilistToken,
             {
               mediaId: resolved.anilist.mediaId,
@@ -185,12 +188,14 @@ export const processAnimeEpisodeScrobble = async (
 };
 
 export const processAnimeMovieScrobble = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   tokens: ScrobbleTokens,
   context: AnimePipelineContext,
   options?: AnimePipelineOptions,
 ): Promise<void> => {
   const { simklToken, anilistToken } = tokens;
+  const simklQueueKey = tokens.simklUserKey || event.userKey || event.username;
+  const anilistQueueKey = tokens.anilistUserKey || event.userKey || event.username;
   const { isPrivate, libraryName } = context;
 
   const resolved = defaultAnimeResolver.resolveMovie({
@@ -198,7 +203,7 @@ export const processAnimeMovieScrobble = async (
     imdbId: event.providerIds.imdb,
     tvdbId: event.providerIds.tvdb,
     anilistId: event.providerIds.anilist,
-    jellyfinSeriesId: event.itemId,
+    siloSeriesId: event.itemId,
   });
 
   const hasAniList = Boolean(resolved?.anilist?.mediaId);
@@ -219,7 +224,7 @@ export const processAnimeMovieScrobble = async (
       );
       try {
         await enqueueScrobble(
-          event.username,
+          simklQueueKey,
           simklToken,
           {
             kind: 'anime_movie',
@@ -241,7 +246,10 @@ export const processAnimeMovieScrobble = async (
         `No AniList mapping found for anime movie "${event.name}". Falling back to standard movie pipeline with TMDB/IMDb/TVDB IDs for Simkl.`,
       );
       try {
-        await enqueueStandardMovie(event, simklToken, options);
+        await enqueueStandardMovie(event, simklToken, {
+          ...options,
+          userKey: simklQueueKey,
+        });
       } catch (err) {
         logger.error(`[Simkl] Failed to enqueue movie "${event.name}":`, err);
       }
@@ -253,7 +261,7 @@ export const processAnimeMovieScrobble = async (
     if (resolved?.anilist) {
       try {
         await enqueueAniListScrobble(
-          event.username,
+          anilistQueueKey,
           anilistToken,
           {
             mediaId: resolved.anilist.mediaId,
@@ -279,7 +287,7 @@ export const processAnimeMovieScrobble = async (
 };
 
 export const processAnimeScrobble = async (
-  event: ReturnType<typeof normalizeJellyfinWebhook>,
+  event: NormalizedPlaybackEvent,
   tokens: ScrobbleTokens,
   context: AnimePipelineContext,
   options?: AnimePipelineOptions,

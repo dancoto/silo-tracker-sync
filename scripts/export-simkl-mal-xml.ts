@@ -101,7 +101,7 @@ export const exportSimklToMalXml = async (
 
   const token = typeof userTokenEntry === 'string' ? userTokenEntry : userTokenEntry.token;
   const clientId = appConfig.simkl.client_id;
-  const appName = appConfig.simkl.app_name || 'jellyfin-tracker-sync';
+  const appName = appConfig.simkl.app_name || 'silo-tracker-sync';
 
   console.log(`[Simkl Export] Fetching anime library from Simkl...`);
 

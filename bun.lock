@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "jellyfin-tracker-sync",
+      "name": "silo-tracker-sync",
       "devDependencies": {
         "@types/bun": "latest",
         "oxfmt": "^0.53.0",
