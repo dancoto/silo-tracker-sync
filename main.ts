@@ -194,15 +194,22 @@ export const handleWebhook = async (
     }
 
     const changes = event.libraryChanges;
-    if (changes && changes.newCount === 0 && changes.updatedCount === 0 && changes.missingCount === 0) {
+    if (
+      changes &&
+      changes.newCount === 0 &&
+      changes.updatedCount === 0 &&
+      changes.missingCount === 0 &&
+      changes.matchedFiles === 0 &&
+      changes.retriedItems === 0
+    ) {
       logger.debug(
-        `[Webhook] catalog.library.changed for "${libraryName}" reported 0 additions/updates/missing. Skipping.`,
+        `[Webhook] catalog.library.changed for "${libraryName}" reported 0 additions/updates/missing/matched. Skipping.`,
       );
       return;
     }
 
     logger.info(
-      `[Webhook] catalog.library.changed for anime library "${libraryName}" (new=${changes?.newCount ?? 0}, updated=${changes?.updatedCount ?? 0}, missing=${changes?.missingCount ?? 0}). Queuing debounced library sync...`,
+      `[Webhook] catalog.library.changed for anime library "${libraryName}" (new=${changes?.newCount ?? 0}, updated=${changes?.updatedCount ?? 0}, missing=${changes?.missingCount ?? 0}, matched=${changes?.matchedFiles ?? 0}). Queuing debounced library sync...`,
     );
     enqueueLibrarySync({
       libraryId: event.libraryId,
@@ -211,6 +218,78 @@ export const handleWebhook = async (
       customCatalogPath: options?.customCatalogPath,
       customOverridesPath: options?.customOverridesPath,
     });
+    return;
+  }
+
+  // 1b. Handle Silo built-in Server Channel content.added / notification.created webhooks
+  if (event.notificationType === 'ContentAdded') {
+    const items = event.contentItems ?? [];
+    if (items.length === 0) {
+      logger.debug(`[Webhook] ${event.eventName || 'ContentAdded'} contained no catalog items. Skipping.`);
+      return;
+    }
+
+    const seenTargets = new Set<string>();
+    for (const item of items) {
+      const targetContentId = item.seriesId || item.itemId;
+      if (!targetContentId || seenTargets.has(targetContentId)) continue;
+      seenTargets.add(targetContentId);
+
+      let libName = item.libraryId
+        ? ((await defaultSiloClient.getLibraryNameById(item.libraryId)) ?? undefined)
+        : undefined;
+
+      const catalogItem = await defaultSiloClient.getCatalogItem(targetContentId);
+      if (!libName && catalogItem?.library_ids?.length) {
+        libName = (await defaultSiloClient.pickBestLibraryName(catalogItem.library_ids)) ?? undefined;
+      }
+
+      if (libName && isExcludedLibrary(libName)) {
+        logger.debug(`[Webhook] Skipping excluded library "${libName}" item "${item.title ?? targetContentId}".`);
+        continue;
+      }
+      if (!libName || !isAnimeLibrary(libName)) {
+        logger.debug(`[Webhook] Skipping non-anime library "${libName ?? 'unknown'}" item "${item.title ?? targetContentId}".`);
+        continue;
+      }
+
+      const itemTypeLower = (catalogItem?.type ?? item.kind ?? '').toLowerCase();
+      const resolvedItemType =
+        itemTypeLower === 'movie'
+          ? 'Movie'
+          : itemTypeLower === 'series'
+            ? 'Series'
+            : 'Episode';
+
+      const seriesId =
+        resolvedItemType === 'Episode' && catalogItem?.series_id
+          ? catalogItem.series_id
+          : item.seriesId || catalogItem?.content_id || targetContentId;
+
+      let tvdbId = catalogItem?.tvdb_id ? String(catalogItem.tvdb_id) : undefined;
+      let seriesTitle = item.title || catalogItem?.series_title || catalogItem?.title || targetContentId;
+
+      if (!tvdbId && seriesId && seriesId !== targetContentId) {
+        const seriesItem = await defaultSiloClient.getCatalogItem(seriesId);
+        if (seriesItem?.tvdb_id) tvdbId = String(seriesItem.tvdb_id);
+        if (seriesItem?.title) seriesTitle = seriesItem.title;
+      }
+
+      logger.info(
+        `[Webhook] ${event.eventName || 'content.added'} for anime "${seriesTitle}" in "${libName}" (TVDB: ${tvdbId ?? 'unknown'}, Silo ID: ${seriesId}). Queuing series sync...`,
+      );
+
+      enqueueSeriesSync({
+        tvdbId,
+        siloSeriesId: seriesId,
+        seriesName: seriesTitle,
+        itemType: resolvedItemType,
+        libraryName: libName,
+        debounceMs: options?.debounceMs,
+        customCatalogPath: options?.customCatalogPath,
+        customOverridesPath: options?.customOverridesPath,
+      });
+    }
     return;
   }
 
@@ -275,6 +354,16 @@ export const handleWebhook = async (
         `[Webhook] catalog.item.changed received for non-anime item "${event.seriesName ?? event.name}" in library "${libraryName}". Skipping continuous sync.`,
       );
     }
+    return;
+  }
+
+  // 4b. Ignore any unrecognized or non-playback webhook event before checking user tokens
+  if (event.notificationType !== 'PlaybackStart' && event.notificationType !== 'PlaybackStop') {
+    const keys =
+      rawPayload && typeof rawPayload === 'object' ? Object.keys(rawPayload).join(', ') : '';
+    logger.warn(
+      `[Webhook] Ignoring unrecognized/non-playback event "${event.eventName || event.notificationType}" (top-level keys: [${keys}]).`,
+    );
     return;
   }
 
