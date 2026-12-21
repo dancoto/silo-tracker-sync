@@ -20,7 +20,7 @@ import { handleGetUsers, handleRefreshUser } from './routes/users.routes';
 import { startBackgroundJobs } from './server/scheduler';
 import { serveSpa, serveStaticOrSpaFallback } from './server/static';
 import { appConfig } from './shared/config';
-import { initLogger } from './shared/logger';
+import { initLogger, logger } from './shared/logger';
 import { flushAllAniListQueues } from './anilist/scrobbler';
 import { closeCatalogDb } from './overrides/catalog-store';
 import { flushAllPendingSeriesSync } from './overrides/series-debouncer';
@@ -72,11 +72,24 @@ const server = Bun.serve({
         if (expectedSecret) {
           const providedSecret = req.headers.get('x-webhook-secret') ?? '';
           if (providedSecret !== expectedSecret) {
+            logger.warn(
+              `[Webhook] Rejected POST /webhook with HTTP 401 (invalid X-Webhook-Secret; User-Agent: "${req.headers.get('user-agent') ?? 'unknown'}", Event: "${req.headers.get('x-silo-event-name') ?? req.headers.get('x-silo-event') ?? 'none'}").`,
+            );
             return Response.json({ error: 'Invalid webhook secret' }, { status: 401 });
           }
         }
 
-        const rawBody = (await req.json()) as SiloWebhookEnvelope;
+        let rawBody: SiloWebhookEnvelope;
+        try {
+          rawBody = (await req.json()) as SiloWebhookEnvelope;
+        } catch (error) {
+          logger.warn(
+            `[Webhook] Rejected POST /webhook with invalid JSON body (User-Agent: "${req.headers.get('user-agent') ?? 'unknown'}"):`,
+            error instanceof Error ? error.message : String(error),
+          );
+          return Response.json({ error: 'Invalid JSON payload' }, { status: 400 });
+        }
+
         const headerEventName =
           req.headers.get('x-silo-event-name') ?? req.headers.get('x-silo-event') ?? '';
         const headerEventId =
@@ -88,6 +101,9 @@ const server = Bun.serve({
         };
         const eventName = payload.event_name ?? '';
         if (eventName === 'plugin.test' || payload.test === true) {
+          logger.info(
+            `[Webhook] Received test ping ("${eventName || 'test'}", User-Agent: "${req.headers.get('user-agent') ?? 'unknown'}"). Responding 200 OK.`,
+          );
           return Response.json({ status: 'ok', test: true });
         }
 
