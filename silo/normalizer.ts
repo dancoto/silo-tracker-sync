@@ -1,6 +1,7 @@
 import { appConfig } from '../shared/config';
 import type {
   NormalizedPlaybackEvent,
+  SiloContentAddedItem,
   SiloItemChangedPayload,
   SiloLibraryChangedPayload,
   SiloSessionEventPayload,
@@ -140,8 +141,16 @@ const parseMediaType = (rawType?: string | null): 'Episode' | 'Movie' | 'Series'
 };
 
 export const normalizeSiloWebhook = (envelope: SiloWebhookEnvelope): NormalizedPlaybackEvent => {
-  const eventId = typeof envelope.event_id === 'string' ? envelope.event_id.trim() : undefined;
-  const eventName = typeof envelope.event_name === 'string' ? envelope.event_name.trim() : '';
+  const rawEventId = envelope.event_id ?? envelope.delivery_id;
+  const eventId =
+    rawEventId !== undefined && rawEventId !== null ? String(rawEventId).trim() : undefined;
+  const rawEventName =
+    typeof envelope.event_name === 'string' && envelope.event_name.trim()
+      ? envelope.event_name.trim()
+      : typeof envelope.event === 'string' && envelope.event.trim()
+        ? envelope.event.trim()
+        : '';
+  const eventName = rawEventName;
   const payload = (envelope.payload && typeof envelope.payload === 'object' ? envelope.payload : {}) as Record<
     string,
     any
@@ -163,7 +172,7 @@ export const normalizeSiloWebhook = (envelope: SiloWebhookEnvelope): NormalizedP
     seriesProviderIds: {},
   };
 
-  if (eventName === 'plugin.test') {
+  if (eventName === 'plugin.test' || envelope.test === true) {
     return {
       ...base,
       notificationType: 'Test',
@@ -285,14 +294,119 @@ export const normalizeSiloWebhook = (envelope: SiloWebhookEnvelope): NormalizedP
     return {
       ...base,
       notificationType: 'LibraryChanged',
-      libraryId: data.library_id ? String(data.library_id) : undefined,
+      libraryId:
+        data.library_id !== undefined && data.library_id !== null
+          ? String(data.library_id)
+          : undefined,
       libraryChanges: {
         reason: data.reason,
         newCount: Number(data.new ?? 0),
         updatedCount: Number(data.updated ?? 0),
         missingCount: Number(data.missing ?? 0),
+        matchedFiles: Number(data.matched_files ?? 0),
+        retriedItems: Number(data.retried_items ?? 0),
       },
     };
+  }
+
+  if (eventName === 'scan.completed') {
+    const result = (payload.result && typeof payload.result === 'object' ? payload.result : {}) as Record<
+      string,
+      any
+    >;
+    return {
+      ...base,
+      notificationType: 'LibraryChanged',
+      libraryId:
+        payload.library_id !== undefined && payload.library_id !== null
+          ? String(payload.library_id)
+          : undefined,
+      libraryChanges: {
+        reason: typeof payload.trigger === 'string' ? payload.trigger : 'scan',
+        newCount: Number(result.new ?? 0),
+        updatedCount: Number(result.updated ?? 0),
+        missingCount: Number(result.missing ?? 0),
+        matchedFiles: Number(result.matched_files ?? 0),
+        retriedItems: 0,
+      },
+    };
+  }
+
+  // Silo built-in Server Channel generic webhook (Admin -> Notifications -> Server Channels)
+  if (eventName === 'content.added') {
+    const rawItems = Array.isArray(envelope.items)
+      ? envelope.items
+      : Array.isArray(payload.items)
+        ? payload.items
+        : [];
+    const contentItems: SiloContentAddedItem[] = [];
+    for (const row of rawItems) {
+      if (!row || typeof row !== 'object') continue;
+      const libraryId =
+        row.library_id !== undefined && row.library_id !== null && Number(row.library_id) !== 0
+          ? String(row.library_id)
+          : undefined;
+      const seriesId = typeof row.series_id === 'string' && row.series_id.trim() ? row.series_id.trim() : undefined;
+      const itemId = typeof row.item_id === 'string' && row.item_id.trim() ? row.item_id.trim() : undefined;
+      if (!seriesId && !itemId) continue;
+      contentItems.push({
+        kind: typeof row.kind === 'string' ? row.kind : seriesId ? 'episode' : 'movie',
+        libraryId,
+        seriesId,
+        itemId,
+        title:
+          (typeof row.series_title === 'string' && row.series_title.trim()) ||
+          (typeof row.title === 'string' && row.title.trim()) ||
+          undefined,
+      });
+    }
+    return {
+      ...base,
+      notificationType: 'ContentAdded',
+      name: contentItems.length === 1 ? (contentItems[0]?.title ?? 'content.added') : `${contentItems.length} item(s)`,
+      libraryId: contentItems[0]?.libraryId,
+      contentItems,
+    };
+  }
+
+  // Silo built-in Profile Notification generic webhook (or plugin notification.created)
+  if (eventName === 'notification.created') {
+    const body = Object.keys(payload).length > 0 ? payload : envelope;
+    const rawLib = body.library_id;
+    const libraryId =
+      rawLib !== undefined && rawLib !== null && String(rawLib).trim() !== '' && Number(rawLib) !== 0
+        ? String(rawLib)
+        : undefined;
+    const seriesId =
+      (typeof body.series?.id === 'string' && body.series.id.trim()) ||
+      (typeof body.series_id === 'string' && body.series_id.trim()) ||
+      undefined;
+    const episodeId =
+      (typeof body.episode?.id === 'string' && body.episode.id.trim()) ||
+      (typeof body.episode_id === 'string' && body.episode_id.trim()) ||
+      undefined;
+    const title =
+      (typeof body.series?.title === 'string' && body.series.title.trim()) ||
+      (typeof body.series_title === 'string' && body.series_title.trim()) ||
+      undefined;
+
+    if (seriesId || episodeId) {
+      return {
+        ...base,
+        notificationType: 'ContentAdded',
+        name: title ?? seriesId ?? episodeId ?? 'notification.created',
+        libraryId,
+        contentItems: [
+          {
+            kind: episodeId ? 'episode' : 'series',
+            libraryId,
+            seriesId,
+            itemId: episodeId,
+            title,
+          },
+        ],
+      };
+    }
   }
 
   return base;

@@ -176,7 +176,53 @@ describe('Silo Webhook Normalizer', () => {
       newCount: 4,
       updatedCount: 1,
       missingCount: 0,
+      matchedFiles: 0,
+      retriedItems: 0,
     });
+  });
+
+  test('normalizes Silo built-in content.added and notification.created webhooks', () => {
+    const contentEv = normalizeSiloWebhook({
+      event: 'content.added',
+      channel_id: 'ch-1',
+      items: [
+        {
+          kind: 'episode',
+          library_id: 3,
+          series_id: 'series-frieren',
+          series_title: 'Frieren',
+          episode_count: 1,
+        },
+        {
+          kind: 'movie',
+          library_id: 8,
+          item_id: 'movie-yn',
+          title: 'Your Name.',
+        },
+      ],
+    });
+    expect(contentEv.notificationType).toBe('ContentAdded');
+    expect(contentEv.contentItems).toHaveLength(2);
+    expect(contentEv.contentItems?.[0]).toEqual({
+      kind: 'episode',
+      libraryId: '3',
+      seriesId: 'series-frieren',
+      itemId: undefined,
+      title: 'Frieren',
+    });
+
+    const notifEv = normalizeSiloWebhook({
+      event: 'notification.created',
+      delivery_id: 'del-1',
+      library_id: 3,
+      type: 'episode.available',
+      series: { id: 'series-aot', title: 'Attack on Titan' },
+      episode: { id: 'ep-aot-2', title: 'That Day', season_number: 1, episode_number: 2 },
+    });
+    expect(notifEv.notificationType).toBe('ContentAdded');
+    expect(notifEv.eventId).toBe('del-1');
+    expect(notifEv.contentItems?.[0]?.seriesId).toBe('series-aot');
+    expect(notifEv.contentItems?.[0]?.libraryId).toBe('3');
   });
 
   test('normalizes plugin.test event', () => {

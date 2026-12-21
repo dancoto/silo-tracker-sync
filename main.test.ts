@@ -642,4 +642,70 @@ describe('Silo Main Webhook Handler', () => {
     expect(syncCatalogMock).toHaveBeenCalledTimes(1);
     expect(syncCatalogMock.mock.calls[0]![0]?.libraryNames).toEqual(['Anime']);
   });
+
+  test('queues library sync when catalog.library.changed reports matched_files > 0 even if new=0', async () => {
+    const syncCatalogMock = mock(async (opts?: any) => ({
+      librariesScanned: opts?.libraryNames ?? [],
+      totalSeriesScanned: 1,
+      totalEpisodesScanned: 1,
+      totalMoviesScanned: 0,
+      catalogShowsCount: 1,
+      catalogEpisodesCount: 1,
+      lastUpdated: new Date().toISOString(),
+    }));
+    setCatalogSyncRunner(syncCatalogMock);
+
+    await handleWebhook(
+      {
+        event_id: 'evt-lib-matched',
+        event_name: 'catalog.library.changed',
+        payload: { library_id: '1', reason: 'scan', new: 0, updated: 0, missing: 0, matched_files: 1 },
+      },
+      { debounceMs: 500 },
+    );
+    expect(getPendingLibrarySyncCount()).toBe(1);
+
+    await flushAllPendingSeriesSync();
+    expect(syncCatalogMock).toHaveBeenCalledTimes(1);
+    expect(syncCatalogMock.mock.calls[0]![0]?.libraryNames).toEqual(['Anime']);
+  });
+
+  test('queues targeted series sync on Silo built-in content.added webhook for anime items only', async () => {
+    const syncSeriesMock = mock(async (tvdbId: string, _opts?: any) => ({
+      tvdbId,
+      title: 'Attack on Titan',
+      deleted: false,
+      totalEpisodes: 1,
+      prunedOverridesCount: 0,
+    }));
+    setSeriesSyncRunner(syncSeriesMock);
+
+    await handleWebhook(
+      {
+        event: 'content.added',
+        channel_id: 'ch-1',
+        items: [
+          {
+            kind: 'episode',
+            library_id: 4, // TV Shows (non-anime) -> skipped
+            series_id: 'series-bb',
+            series_title: 'Breaking Bad',
+          },
+          {
+            kind: 'episode',
+            library_id: 1, // Anime -> queued
+            series_id: 'series-aot',
+            series_title: 'Attack on Titan',
+          },
+        ],
+      },
+      { debounceMs: 500 },
+    );
+
+    expect(getPendingSeriesSyncCount()).toBe(1);
+    await flushAllPendingSeriesSync();
+    expect(syncSeriesMock).toHaveBeenCalledTimes(1);
+    expect(syncSeriesMock.mock.calls[0]![0]).toBe('267440');
+    expect(syncSeriesMock.mock.calls[0]![1]?.siloSeriesId).toBe('series-aot');
+  });
 });

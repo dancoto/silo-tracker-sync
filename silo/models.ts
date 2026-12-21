@@ -3,6 +3,10 @@ export interface SiloWebhookEnvelope extends Record<string, any> {
   event_name?: string;
   sent_at?: string;
   payload?: Record<string, any>;
+  /** Built-in Silo Notification / Server Channel webhook fields */
+  event?: string;
+  delivery_id?: string;
+  test?: boolean;
 }
 
 export interface SiloPlaybackSession {
@@ -51,12 +55,21 @@ export interface SiloSessionEventPayload {
 }
 
 export interface SiloLibraryChangedPayload {
-  library_id: string;
+  library_id: string | number;
   reason?: string;
   new?: number;
   updated?: number;
   missing?: number;
   matched_files?: number;
+  retried_items?: number;
+}
+
+export interface SiloContentAddedItem {
+  kind: string;
+  libraryId?: string;
+  itemId?: string;
+  seriesId?: string;
+  title?: string;
 }
 
 export interface SiloItemChangedPayload {
@@ -150,7 +163,10 @@ export interface NormalizedPlaybackEvent {
     newCount: number;
     updatedCount: number;
     missingCount: number;
+    matchedFiles: number;
+    retriedItems: number;
   };
+  contentItems?: SiloContentAddedItem[];
   watchedSeconds: number;
   durationSeconds: number;
   progressPercentage: number;

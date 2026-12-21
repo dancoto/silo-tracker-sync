@@ -76,10 +76,18 @@ const server = Bun.serve({
           }
         }
 
-        const payload = (await req.json()) as SiloWebhookEnvelope;
-        const eventName =
-          payload?.event_name ?? req.headers.get('x-silo-event-name') ?? '';
-        if (eventName === 'plugin.test') {
+        const rawBody = (await req.json()) as SiloWebhookEnvelope;
+        const headerEventName =
+          req.headers.get('x-silo-event-name') ?? req.headers.get('x-silo-event') ?? '';
+        const headerEventId =
+          req.headers.get('x-silo-event-id') ?? req.headers.get('x-silo-delivery-id') ?? '';
+        const payload: SiloWebhookEnvelope = {
+          ...rawBody,
+          event_name: rawBody?.event_name || rawBody?.event || headerEventName || undefined,
+          event_id: rawBody?.event_id || rawBody?.delivery_id || headerEventId || undefined,
+        };
+        const eventName = payload.event_name ?? '';
+        if (eventName === 'plugin.test' || payload.test === true) {
           return Response.json({ status: 'ok', test: true });
         }
 
