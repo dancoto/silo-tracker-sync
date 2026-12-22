@@ -30,6 +30,17 @@ import { pruneOrphanedOverrides } from './prune';
 const INCREMENTAL_LOOKBACK_BUFFER_MS = 5 * 60 * 1000; // 5-minute cushion for clock skew / async match latency
 const MAX_INCREMENTAL_TARGETS = 15; // Fall back to full library scan for large bulk imports
 
+let catalogSyncMutex: Promise<unknown> = Promise.resolve();
+
+const withCatalogSyncMutex = <T>(fn: () => Promise<T>): Promise<T> => {
+  const next = catalogSyncMutex.then(fn, fn);
+  catalogSyncMutex = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+};
+
 const resolveEffectiveShowKey = (item: SiloAdminCatalogItem): string => {
   if (item.tvdb_id) return String(item.tvdb_id).trim();
   if (item.tmdb_id) return `tmdb-${String(item.tmdb_id).trim()}`;
@@ -112,7 +123,7 @@ const tryIncrementalLibrarySync = async (
   let autoMappedOverridesCount = 0;
 
   for (const seriesId of affectedSeriesIds) {
-    const res = await syncSiloSeries('', {
+    const res = await executeSyncSiloSeries('', {
       siloSeriesId: seriesId,
       libraryName: library.name,
       pruneDeletedOverrides: options.pruneDeletedOverrides,
@@ -125,7 +136,7 @@ const tryIncrementalLibrarySync = async (
   }
 
   for (const movieId of affectedMovieIds) {
-    const res = await syncSiloSeries('', {
+    const res = await executeSyncSiloSeries('', {
       siloSeriesId: movieId,
       libraryName: library.name,
       pruneDeletedOverrides: options.pruneDeletedOverrides,
@@ -164,8 +175,13 @@ const tryIncrementalLibrarySync = async (
  * Scans Silo anime libraries via /api/v2/libraries and /api/v2/admin/catalog/items
  * and updates the anime catalog cache.
  * Optionally prunes orphaned overrides and auto-maps sequential episodes in numbered seasons.
+ * Serialized via catalogSyncMutex to prevent races with single-series syncs.
  */
-export const syncSiloCatalog = async (
+export const syncSiloCatalog = (
+  options?: CatalogSyncOptions,
+): Promise<CatalogSyncSummary> => withCatalogSyncMutex(() => executeSyncSiloCatalog(options));
+
+const executeSyncSiloCatalog = async (
   options?: CatalogSyncOptions,
 ): Promise<CatalogSyncSummary> => {
   const siloConfig = appConfig.silo;
@@ -446,8 +462,6 @@ export const syncSiloCatalog = async (
   return summary;
 };
 
-let catalogSyncMutex: Promise<any> = Promise.resolve();
-
 /**
  * Scans a single anime series or movie from Silo and updates it in the catalog.
  * Serialized via catalogSyncMutex to prevent concurrent write race conditions.
@@ -455,8 +469,13 @@ let catalogSyncMutex: Promise<any> = Promise.resolve();
 export const syncSiloSeries = (
   tvdbId: string,
   options?: SeriesSyncOptions,
+): Promise<SeriesSyncSummary> =>
+  withCatalogSyncMutex(() => executeSyncSiloSeries(tvdbId, options));
+
+const executeSyncSiloSeries = async (
+  tvdbId: string,
+  options?: SeriesSyncOptions,
 ): Promise<SeriesSyncSummary> => {
-  const execute = async (): Promise<SeriesSyncSummary> => {
     const siloConfig = appConfig.silo;
     if (!siloConfig?.url || !siloConfig?.api_key) {
       throw new Error('Silo configuration (url, api_key) is required for syncing series.');
@@ -694,9 +713,4 @@ export const syncSiloSeries = (
       prunedOverridesCount,
       autoMappedOverridesCount,
     };
-  };
-
-  const next = catalogSyncMutex.then(execute, execute);
-  catalogSyncMutex = next;
-  return next;
 };

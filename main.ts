@@ -84,6 +84,8 @@ const resolveAniListToken = (
 };
 
 const enrichEventFromSilo = async (event: NormalizedPlaybackEvent): Promise<void> => {
+  const forceRefresh = event.notificationType === 'ItemAdded';
+
   if (event.libraryId && !event.libraryName) {
     event.libraryName = (await defaultSiloClient.getLibraryNameById(event.libraryId)) ?? undefined;
   }
@@ -92,7 +94,7 @@ const enrichEventFromSilo = async (event: NormalizedPlaybackEvent): Promise<void
     return;
   }
 
-  const item = await defaultSiloClient.getCatalogItem(event.itemId);
+  const item = await defaultSiloClient.getCatalogItem(event.itemId, { forceRefresh });
   if (item) {
     const itemTypeLower = (item.type ?? '').toLowerCase();
     if (itemTypeLower === 'episode') event.itemType = 'Episode';
@@ -125,7 +127,7 @@ const enrichEventFromSilo = async (event: NormalizedPlaybackEvent): Promise<void
 
   // Resolve parent series metadata & provider IDs for episodes
   if (event.itemType === 'Episode' && event.seriesId) {
-    const seriesItem = await defaultSiloClient.getCatalogItem(event.seriesId);
+    const seriesItem = await defaultSiloClient.getCatalogItem(event.seriesId, { forceRefresh });
     if (seriesItem) {
       if (!event.seriesName && seriesItem.title) {
         event.seriesName = seriesItem.title;
@@ -138,7 +140,7 @@ const enrichEventFromSilo = async (event: NormalizedPlaybackEvent): Promise<void
           (await defaultSiloClient.pickBestLibraryName(seriesItem.library_ids)) ?? undefined;
       }
     } else if (!event.seriesProviderIds.tvdb && !event.seriesProviderIds.tmdb) {
-      const fetched = await defaultSiloClient.getSeriesProviderIds(event.seriesId);
+      const fetched = await defaultSiloClient.getSeriesProviderIds(event.seriesId, { forceRefresh });
       if (fetched) {
         event.seriesProviderIds = { ...event.seriesProviderIds, ...fetched };
       }

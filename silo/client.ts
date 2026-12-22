@@ -25,13 +25,55 @@ interface SiloCollection<T> {
 
 const LIBRARIES_TTL_MS = 5 * 60 * 1000;
 const PROFILES_TTL_MS = 2 * 60 * 1000;
+const ITEM_CACHE_TTL_MS = 10 * 60 * 1000;
+const ITEM_CACHE_MAX_ENTRIES = 1000;
 const MAX_CONTENT_IDS_BATCH = 200;
 const MAX_RATE_LIMIT_RETRIES = 6;
 const MAX_RETRY_WAIT_MS = 65_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+class TtlCache<V> {
+  private store = new Map<string, { value: V; expiresAt: number }>();
+
+  constructor(
+    private ttlMs: number,
+    private maxEntries: number,
+  ) {}
+
+  public get(key: string): V | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (Date.now() >= entry.expiresAt) {
+      this.store.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  public set(key: string, value: V): void {
+    const now = Date.now();
+    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
+      for (const [k, v] of this.store) {
+        if (now >= v.expiresAt) this.store.delete(k);
+      }
+      if (this.store.size >= this.maxEntries) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) this.store.delete(oldestKey);
+      }
+    }
+    this.store.set(key, { value, expiresAt: now + this.ttlMs });
+  }
+
+  public clear(): void {
+    this.store.clear();
+  }
+}
 
 export interface SiloClientOptions {
   sleep?: (ms: number) => Promise<void>;
   maxRateLimitRetries?: number;
+  requestTimeoutMs?: number;
+  itemCacheTtlMs?: number;
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -66,20 +108,26 @@ const parseRetryAfterMs = (headers: Headers, attempt: number): number => {
 };
 
 export class SiloClient {
-  private itemCache = new Map<string, SiloAdminCatalogItem>();
-  private seriesProviderCache = new Map<string, Record<string, string>>();
-  private libraryNameCache = new Map<string, string>();
+  private itemCache: TtlCache<SiloAdminCatalogItem>;
+  private seriesProviderCache: TtlCache<Record<string, string>>;
+  private libraryNameCache: TtlCache<string>;
   private librariesCache: { fetchedAt: number; items: SiloLibrary[] } | null = null;
   private profilesCache: { fetchedAt: number; items: SiloProfileInfo[] } | null = null;
   private ownerPrimaryProfileId: string | null | undefined = undefined;
   private filePathsSupported: boolean | null = null;
   private sleepFn: (ms: number) => Promise<void>;
   private maxRetries: number;
+  private requestTimeoutMs: number;
   private nextAllowedAt = 0;
 
   constructor(options?: SiloClientOptions) {
+    const ttlMs = options?.itemCacheTtlMs ?? ITEM_CACHE_TTL_MS;
+    this.itemCache = new TtlCache<SiloAdminCatalogItem>(ttlMs, ITEM_CACHE_MAX_ENTRIES);
+    this.seriesProviderCache = new TtlCache<Record<string, string>>(ttlMs, ITEM_CACHE_MAX_ENTRIES);
+    this.libraryNameCache = new TtlCache<string>(ttlMs, ITEM_CACHE_MAX_ENTRIES);
     this.sleepFn = options?.sleep ?? defaultSleep;
     this.maxRetries = options?.maxRateLimitRetries ?? MAX_RATE_LIMIT_RETRIES;
+    this.requestTimeoutMs = options?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   private getConfig(): { url: string; apiKey: string } | null {
@@ -134,6 +182,7 @@ export class SiloClient {
       const response = await fetch(url, {
         method: 'GET',
         headers: this.buildHeaders(apiKey, profileId),
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
       });
 
       if (response.status !== 429) {
@@ -234,12 +283,15 @@ export class SiloClient {
         }
         return this.filePathsSupported;
       }
+      // Only cache negative capability on definitive 401/403/404; retry after transient 5xx
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        this.filePathsSupported = false;
+      }
+      return false;
     } catch (error) {
-      logger.debug('[Silo] Could not query admin catalog capabilities:', error);
+      logger.debug('[Silo] Could not query admin catalog capabilities (will retry later):', error);
+      return false;
     }
-
-    this.filePathsSupported = false;
-    return false;
   }
 
   public async getAdminCatalogItemsByIds(contentIds: string[]): Promise<SiloAdminCatalogItem[]> {
@@ -311,12 +363,14 @@ export class SiloClient {
         this.ownerPrimaryProfileId = primary?.id ? String(primary.id) : null;
         return this.ownerPrimaryProfileId;
       }
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        this.ownerPrimaryProfileId = null;
+      }
+      return null;
     } catch (error) {
-      logger.debug('[Silo] Could not resolve owner primary profile:', error);
+      logger.debug('[Silo] Could not resolve owner primary profile (will retry later):', error);
+      return null;
     }
-
-    this.ownerPrimaryProfileId = null;
-    return null;
   }
 
   /**
@@ -383,9 +437,29 @@ export class SiloClient {
           season_number: number;
           episode_number: number;
           title?: string;
+          spanned_episodes?: Array<{
+            content_id: string;
+            episode_number: number;
+            title?: string;
+          }>;
         }>;
         for (const ep of epData.items ?? []) {
-          rawEpisodes.push(ep);
+          rawEpisodes.push({
+            content_id: ep.content_id,
+            season_number: ep.season_number,
+            episode_number: ep.episode_number,
+            title: ep.title,
+          });
+          // Expand multi-episode files (e.g. S01E01-E02) so spanned episodes remain in the catalog
+          for (const spanned of ep.spanned_episodes ?? []) {
+            if (!spanned?.content_id) continue;
+            rawEpisodes.push({
+              content_id: spanned.content_id,
+              season_number: ep.season_number,
+              episode_number: spanned.episode_number,
+              title: spanned.title,
+            });
+          }
         }
       }
 
@@ -394,7 +468,8 @@ export class SiloClient {
       }
 
       // Enrich exact episode content_ids in one admin batch for file_path, tvdb_id, versions
-      const enriched = await this.getAdminCatalogItemsByIds(rawEpisodes.map((e) => e.content_id));
+      const uniqueContentIds = Array.from(new Set(rawEpisodes.map((e) => e.content_id)));
+      const enriched = await this.getAdminCatalogItemsByIds(uniqueContentIds);
       const enrichedById = new Map(enriched.map((it) => [it.content_id, it]));
 
       const episodes: SiloAdminCatalogItem[] = rawEpisodes.map((ep) => {
@@ -486,7 +561,6 @@ export class SiloClient {
       const data = (await response.json()) as SiloCollection<SiloAdminCatalogItem>;
       const items = data.items ?? [];
       for (const item of items) {
-        this.itemCache.set(item.content_id, item);
         allItems.push(item);
       }
 
