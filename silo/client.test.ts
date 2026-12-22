@@ -347,4 +347,212 @@ describe('SiloClient', () => {
     expect(result!.seasonNames.get(1)).toBe('Season 1: Arc A');
     expect(requestedUrls.some((u) => u.includes('type=episode'))).toBe(false);
   });
+
+  test('listLibraryItems passes added_after query param when provided', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      requestedUrls.push(url);
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: false })));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [{ content_id: 'ep-new', type: 'episode', series_id: 'series-1', title: 'New Ep', library_ids: ['3'] }],
+            page: { has_more: false },
+          }),
+        ),
+      );
+    }) as any;
+
+    const since = '2026-12-21T18:00:00.000Z';
+    const items = await client.listLibraryItems('3', 'episode', { addedAfter: since });
+    expect(items).toHaveLength(1);
+    const itemsUrl = requestedUrls.find((u) => u.includes('/api/v2/admin/catalog/items'));
+    expect(itemsUrl).toBeDefined();
+    expect(new URL(itemsUrl!).searchParams.get('added_after')).toBe(since);
+  });
+
+  test('getSeriesEpisodesTargeted expands spanned_episodes for multi-episode files', async () => {
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      if (url.includes('/api/v2/profiles')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ id: 'p-owner', name: 'Daniel', is_primary: true }] })),
+        );
+      }
+      if (url.includes('/api/v2/catalog/series/series-multi/seasons/1/episodes')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  content_id: 'ep-1',
+                  season_number: 1,
+                  episode_number: 1,
+                  title: 'Episode 1',
+                  spanned_episodes: [
+                    { content_id: 'ep-2', episode_number: 2, title: 'Episode 2' },
+                  ],
+                },
+              ],
+            }),
+          ),
+        );
+      }
+      if (url.includes('/api/v2/catalog/series/series-multi/seasons')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ season_number: 1, title: 'Season 1' }] })),
+        );
+      }
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: true })));
+      }
+      if (url.includes('/api/v2/admin/catalog/items') && url.includes('content_ids=ep-1')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  content_id: 'ep-1',
+                  type: 'episode',
+                  title: 'Episode 1',
+                  series_id: 'series-multi',
+                  season_number: 1,
+                  episode_number: 1,
+                  library_ids: ['1'],
+                  versions: [{ file_id: 'f1', library_id: '1', file_path: '/anime/s01e01-e02.mkv' }],
+                },
+                {
+                  content_id: 'ep-2',
+                  type: 'episode',
+                  title: 'Episode 2',
+                  series_id: 'series-multi',
+                  season_number: 1,
+                  episode_number: 2,
+                  library_ids: ['1'],
+                  versions: [{ file_id: 'f1', library_id: '1', file_path: '/anime/s01e01-e02.mkv' }],
+                },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as any;
+
+    const result = await client.getSeriesEpisodesTargeted('series-multi', '1');
+    expect(result).not.toBeNull();
+    expect(result!.episodes.map((e) => e.episode_number)).toEqual([1, 2]);
+    expect(result!.episodes[1]?.versions?.[0]?.file_path).toBe('/anime/s01e01-e02.mkv');
+  });
+
+  test('recovers file paths and targeted sync after transient 500 errors on startup', async () => {
+    let capCalls = 0;
+    let profCalls = 0;
+
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        capCalls++;
+        if (capCalls === 1) {
+          return Promise.resolve(new Response('Server restarting', { status: 503 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: true })));
+      }
+      if (url.includes('/api/v2/profiles')) {
+        profCalls++;
+        if (profCalls === 1) {
+          return Promise.resolve(new Response('Server restarting', { status: 503 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ id: 'p-owner', name: 'Daniel', is_primary: true }] })),
+        );
+      }
+      if (url.includes('/api/v2/catalog/series/series-1/seasons')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] })));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [], page: { has_more: false } })),
+      );
+    }) as any;
+
+    // First attempts fail transiently (503) -> must NOT cache failure permanently
+    await client.listLibraryItems('1', 'episode');
+    expect(await client.getSeriesEpisodesTargeted('series-1', '1')).toBeNull();
+
+    // Second attempts recover cleanly once Silo is back
+    const requestedUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = mock((urlInput: string | URL, init?: RequestInit) => {
+      requestedUrls.push(urlInput.toString());
+      return (baseFetch as any)(urlInput, init);
+    }) as any;
+
+    await client.listLibraryItems('1', 'episode');
+    expect(requestedUrls.some((u) => u.includes('include_file_paths=true'))).toBe(true);
+    const targeted = await client.getSeriesEpisodesTargeted('series-1', '1');
+    expect(targeted).not.toBeNull();
+  });
+
+  test('itemCache expires entries after TTL and listLibraryItems does not pollute itemCache', async () => {
+    const shortTtlClient = new SiloClient({
+      sleep: async () => {},
+      itemCacheTtlMs: 25,
+    });
+
+    let itemFetchCount = 0;
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: false })));
+      }
+      if (url.includes('content_ids=series-ttl')) {
+        itemFetchCount++;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  content_id: 'series-ttl',
+                  type: 'series',
+                  title: 'TTL Show',
+                  tvdb_id: itemFetchCount === 1 ? '111' : '222',
+                  library_ids: ['1'],
+                },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              { content_id: 'series-ttl', type: 'series', title: 'TTL Show', tvdb_id: '111', library_ids: ['1'] },
+            ],
+            page: { has_more: false },
+          }),
+        ),
+      );
+    }) as any;
+
+    // Bulk listLibraryItems should NOT populate itemCache
+    await shortTtlClient.listLibraryItems('1', 'series');
+    const first = await shortTtlClient.getCatalogItem('series-ttl');
+    expect(itemFetchCount).toBe(1);
+    expect(first?.tvdb_id).toBe('111');
+
+    // Immediate second read hits cache
+    const cached = await shortTtlClient.getCatalogItem('series-ttl');
+    expect(itemFetchCount).toBe(1);
+    expect(cached?.tvdb_id).toBe('111');
+
+    // After TTL expires, refreshes from Silo
+    await new Promise((r) => setTimeout(r, 40));
+    const refreshed = await shortTtlClient.getCatalogItem('series-ttl');
+    expect(itemFetchCount).toBe(2);
+    expect(refreshed?.tvdb_id).toBe('222');
+  });
 });

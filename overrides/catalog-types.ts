@@ -43,10 +43,12 @@ export interface CatalogSyncSummary {
   prunedOverridesCount?: number;
   prunedShowsCount?: number;
   autoMappedOverridesCount?: number;
+  incremental?: boolean;
 }
 
 export interface CatalogSyncOptions {
   libraryNames?: string[];
+  incremental?: boolean;
   customCatalogPath?: string;
   customOverridesPath?: string;
   pruneDeletedOverrides?: boolean;
