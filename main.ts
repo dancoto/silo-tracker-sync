@@ -214,6 +214,7 @@ export const handleWebhook = async (
     enqueueLibrarySync({
       libraryId: event.libraryId,
       libraryName,
+      hasDeletions: (changes?.missingCount ?? 0) > 0,
       debounceMs: options?.debounceMs,
       customCatalogPath: options?.customCatalogPath,
       customOverridesPath: options?.customOverridesPath,

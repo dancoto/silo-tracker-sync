@@ -4,12 +4,14 @@ import {
   isExcludedLibrary,
   isPrivateAnimeLibrary,
   type SiloAdminCatalogItem,
+  type SiloLibrary,
 } from '../silo';
 import { appConfig } from '../shared/config';
 import { logger } from '../shared/logger';
 import {
   deleteSingleShowFromDb,
   getSingleShowFromDb,
+  loadCatalog,
   saveCatalog,
   saveSingleShowToDb,
 } from './catalog-store';
@@ -25,10 +27,137 @@ import type {
 import { autoMapSequentialOverrides } from './auto-map';
 import { pruneOrphanedOverrides } from './prune';
 
+const INCREMENTAL_LOOKBACK_BUFFER_MS = 5 * 60 * 1000; // 5-minute cushion for clock skew / async match latency
+const MAX_INCREMENTAL_TARGETS = 15; // Fall back to full library scan for large bulk imports
+
 const resolveEffectiveShowKey = (item: SiloAdminCatalogItem): string => {
   if (item.tvdb_id) return String(item.tvdb_id).trim();
   if (item.tmdb_id) return `tmdb-${String(item.tmdb_id).trim()}`;
   return `silo-${String(item.content_id).trim()}`;
+};
+
+/**
+ * Attempts a fast incremental library sync using Silo's `added_after` filter so
+ * newly added episodes/movies only re-sync their affected series instead of the whole library.
+ * Returns null when a full library scan should run instead.
+ */
+const tryIncrementalLibrarySync = async (
+  library: SiloLibrary,
+  options: CatalogSyncOptions,
+): Promise<CatalogSyncSummary | null> => {
+  const existing = loadCatalog(options.customCatalogPath);
+  const existingShowsCount = Object.keys(existing.shows).length;
+  if (!existing.lastUpdated || existingShowsCount === 0) {
+    logger.debug(
+      `[Catalog] No existing catalog baseline for incremental sync of "${library.name}"; running full library scan.`,
+    );
+    return null;
+  }
+
+  const lastUpdatedMs = Date.parse(existing.lastUpdated);
+  if (Number.isNaN(lastUpdatedMs)) {
+    return null;
+  }
+
+  const addedAfter = new Date(
+    Math.max(0, lastUpdatedMs - INCREMENTAL_LOOKBACK_BUFFER_MS),
+  ).toISOString();
+
+  const libType = (library.type ?? '').toLowerCase();
+  const scanSeriesAndEpisodes = libType !== 'movies' && libType !== 'movie';
+  const scanMovies = libType !== 'series' && libType !== 'tv';
+
+  const newEpisodes = scanSeriesAndEpisodes
+    ? await defaultSiloClient.listLibraryItems(library.id, 'episode', { addedAfter })
+    : [];
+  const newMovies = scanMovies
+    ? await defaultSiloClient.listLibraryItems(library.id, 'movie', { addedAfter })
+    : [];
+
+  const affectedSeriesIds = new Set<string>();
+  const affectedMovieIds = new Set<string>();
+
+  for (const ep of newEpisodes) {
+    if (!ep.series_id) {
+      logger.debug(
+        `[Catalog] Incremental episode "${ep.content_id}" is missing series_id; falling back to full library scan.`,
+      );
+      return null;
+    }
+    affectedSeriesIds.add(ep.series_id);
+  }
+  for (const movie of newMovies) {
+    affectedMovieIds.add(movie.content_id);
+  }
+
+  const totalTargets = affectedSeriesIds.size + affectedMovieIds.size;
+  if (totalTargets === 0) {
+    logger.info(
+      `[Catalog] Incremental check for "${library.name}" found 0 items added since ${addedAfter}; falling back to full library scan.`,
+    );
+    return null;
+  }
+  if (totalTargets > MAX_INCREMENTAL_TARGETS) {
+    logger.info(
+      `[Catalog] Incremental check for "${library.name}" found ${totalTargets} affected show(s)/movie(s) (> ${MAX_INCREMENTAL_TARGETS}); running full library scan.`,
+    );
+    return null;
+  }
+
+  logger.info(
+    `[Catalog] Incremental sync for "${library.name}" (ID: ${library.id}): syncing ${totalTargets} affected title(s) added since ${addedAfter}...`,
+  );
+
+  let prunedOverridesCount = 0;
+  let autoMappedOverridesCount = 0;
+
+  for (const seriesId of affectedSeriesIds) {
+    const res = await syncSiloSeries('', {
+      siloSeriesId: seriesId,
+      libraryName: library.name,
+      pruneDeletedOverrides: options.pruneDeletedOverrides,
+      autoMapSequentialOverrides: options.autoMapSequentialOverrides,
+      customCatalogPath: options.customCatalogPath,
+      customOverridesPath: options.customOverridesPath,
+    });
+    prunedOverridesCount += res.prunedOverridesCount;
+    autoMappedOverridesCount += res.autoMappedOverridesCount ?? 0;
+  }
+
+  for (const movieId of affectedMovieIds) {
+    const res = await syncSiloSeries('', {
+      siloSeriesId: movieId,
+      libraryName: library.name,
+      pruneDeletedOverrides: options.pruneDeletedOverrides,
+      autoMapSequentialOverrides: options.autoMapSequentialOverrides,
+      customCatalogPath: options.customCatalogPath,
+      customOverridesPath: options.customOverridesPath,
+    });
+    prunedOverridesCount += res.prunedOverridesCount;
+    autoMappedOverridesCount += res.autoMappedOverridesCount ?? 0;
+  }
+
+  const updatedCatalog = loadCatalog(options.customCatalogPath);
+  let catalogEpisodesCount = 0;
+  for (const show of Object.values(updatedCatalog.shows)) {
+    for (const season of Object.values(show.seasons)) {
+      catalogEpisodesCount += Object.keys(season.episodes).length;
+    }
+  }
+
+  return {
+    librariesScanned: [library.name],
+    totalSeriesScanned: affectedSeriesIds.size,
+    totalEpisodesScanned: newEpisodes.length,
+    totalMoviesScanned: affectedMovieIds.size,
+    catalogShowsCount: Object.keys(updatedCatalog.shows).length,
+    catalogEpisodesCount,
+    lastUpdated: updatedCatalog.lastUpdated || new Date().toISOString(),
+    prunedOverridesCount,
+    prunedShowsCount: 0,
+    autoMappedOverridesCount,
+    incremental: true,
+  };
 };
 
 /**
@@ -58,6 +187,15 @@ export const syncSiloCatalog = async (
 
   if (targetLibraries.length === 0) {
     throw new Error('No anime libraries found matching criteria in Silo.');
+  }
+
+  // Fast path: when triggered incrementally for a single library with no deletions,
+  // query only recently added items via `added_after` and sync just those series/movies.
+  if (options?.incremental && targetLibraries.length === 1) {
+    const incrementalSummary = await tryIncrementalLibrarySync(targetLibraries[0]!, options);
+    if (incrementalSummary) {
+      return incrementalSummary;
+    }
   }
 
   const shows: AnimeCatalog = {};
@@ -232,7 +370,6 @@ export const syncSiloCatalog = async (
 
   let finalShows: AnimeCatalog = shows;
   if (isPartialLibrarySync) {
-    const { loadCatalog } = await import('./catalog-store');
     const existing = loadCatalog(options?.customCatalogPath);
     const merged: AnimeCatalog = {};
     for (const [k, existingShow] of Object.entries(existing.shows)) {

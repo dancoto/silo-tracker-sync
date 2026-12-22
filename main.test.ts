@@ -641,6 +641,21 @@ describe('Silo Main Webhook Handler', () => {
     await flushAllPendingSeriesSync();
     expect(syncCatalogMock).toHaveBeenCalledTimes(1);
     expect(syncCatalogMock.mock.calls[0]![0]?.libraryNames).toEqual(['Anime']);
+    expect(syncCatalogMock.mock.calls[0]![0]?.incremental).toBe(true);
+
+    // Deletions (missing > 0) should disable incremental mode so removed items are pruned
+    syncCatalogMock.mockClear();
+    await handleWebhook(
+      {
+        event_id: 'evt-lib-deleted',
+        event_name: 'catalog.library.changed',
+        payload: { library_id: '1', reason: 'scan', new: 0, updated: 0, missing: 1 },
+      },
+      { debounceMs: 500 },
+    );
+    await flushAllPendingSeriesSync();
+    expect(syncCatalogMock).toHaveBeenCalledTimes(1);
+    expect(syncCatalogMock.mock.calls[0]![0]?.incremental).toBe(false);
   });
 
   test('queues library sync when catalog.library.changed reports matched_files > 0 even if new=0', async () => {

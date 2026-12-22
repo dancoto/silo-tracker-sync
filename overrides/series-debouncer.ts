@@ -35,6 +35,7 @@ export interface PendingSeriesSync {
 export interface LibrarySyncQueueItem {
   libraryId?: string;
   libraryName: string;
+  hasDeletions?: boolean;
   debounceMs?: number;
   customCatalogPath?: string;
   customOverridesPath?: string;
@@ -44,6 +45,7 @@ interface PendingLibrarySync {
   key: string;
   libraryId?: string;
   libraryName: string;
+  hasDeletions: boolean;
   eventCount: number;
   timer?: ReturnType<typeof setTimeout>;
   customCatalogPath?: string;
@@ -187,6 +189,7 @@ export const enqueueLibrarySync = (item: LibrarySyncQueueItem): void => {
       existing.timer = undefined;
     }
     existing.eventCount += 1;
+    existing.hasDeletions = existing.hasDeletions || Boolean(item.hasDeletions);
     if (item.libraryId) existing.libraryId = item.libraryId;
     if (item.customCatalogPath) existing.customCatalogPath = item.customCatalogPath;
     if (item.customOverridesPath) existing.customOverridesPath = item.customOverridesPath;
@@ -195,6 +198,7 @@ export const enqueueLibrarySync = (item: LibrarySyncQueueItem): void => {
       key,
       libraryId: item.libraryId,
       libraryName: item.libraryName,
+      hasDeletions: Boolean(item.hasDeletions),
       eventCount: 1,
       customCatalogPath: item.customCatalogPath,
       customOverridesPath: item.customOverridesPath,
@@ -237,6 +241,7 @@ export const flushLibrarySync = async (key: string): Promise<CatalogSyncSummary 
   try {
     return await activeSyncCatalog({
       libraryNames: [pending.libraryName],
+      incremental: !pending.hasDeletions,
       pruneDeletedOverrides: true,
       autoMapSequentialOverrides: true,
       customCatalogPath: pending.customCatalogPath,

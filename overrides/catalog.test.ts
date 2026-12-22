@@ -452,6 +452,133 @@ describe('Silo Anime Catalog & Sparse Overrides Pruner', () => {
     }
   });
 
+  test('syncSiloCatalog incremental mode syncs only series with newly added episodes via added_after', async () => {
+    // Seed existing catalog with an untouched show + baseline lastUpdated
+    saveCatalog(
+      {
+        lastUpdated: '2026-12-21T18:00:00.000Z',
+        shows: {
+          '111111': {
+            tvdbId: '111111',
+            title: 'Unchanged Show',
+            siloSeriesId: 'silo-unchanged',
+            libraryName: 'Anime',
+            seasons: {
+              '1': {
+                seasonNumber: 1,
+                episodes: { '1': { episodeNumber: 1, name: 'Ep 1', exists: true } },
+              },
+            },
+          },
+        },
+      },
+      tempCatalogPath,
+    );
+
+    const requestedUrls: string[] = [];
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      requestedUrls.push(url);
+      if (url.includes('/api/v2/libraries')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ id: '3', name: 'Anime', type: 'series', enabled: true }] })),
+        );
+      }
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: false })));
+      }
+      if (url.includes('/api/v2/profiles')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ id: 'p-owner', name: 'Daniel', is_primary: true }] })),
+        );
+      }
+      if (url.includes('type=episode') && url.includes('added_after=')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  content_id: 'ep-new-2',
+                  type: 'episode',
+                  title: 'New Episode 2',
+                  series_id: 'silo-new-series',
+                  season_number: 1,
+                  episode_number: 2,
+                  library_ids: ['3'],
+                },
+              ],
+              page: { has_more: false },
+            }),
+          ),
+        );
+      }
+      if (url.includes('content_ids=silo-new-series')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  content_id: 'silo-new-series',
+                  type: 'series',
+                  title: 'Brand New Anime',
+                  tvdb_id: '777888',
+                  library_ids: ['3'],
+                },
+              ],
+            }),
+          ),
+        );
+      }
+      if (url.includes('/api/v2/catalog/series/silo-new-series/seasons/1/episodes')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                { content_id: 'ep-new-1', season_number: 1, episode_number: 1, title: 'Ep 1' },
+                { content_id: 'ep-new-2', season_number: 1, episode_number: 2, title: 'New Episode 2' },
+              ],
+            }),
+          ),
+        );
+      }
+      if (url.includes('/api/v2/catalog/series/silo-new-series/seasons')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ season_number: 1, title: 'Season 1' }] })),
+        );
+      }
+      if (url.includes('content_ids=ep-new-1')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                { content_id: 'ep-new-1', type: 'episode', series_id: 'silo-new-series', season_number: 1, episode_number: 1, title: 'Ep 1', library_ids: ['3'] },
+                { content_id: 'ep-new-2', type: 'episode', series_id: 'silo-new-series', season_number: 1, episode_number: 2, title: 'New Episode 2', library_ids: ['3'] },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [] })));
+    }) as any;
+
+    const summary = await syncSiloCatalog({
+      libraryNames: ['Anime'],
+      incremental: true,
+      customCatalogPath: tempCatalogPath,
+    });
+
+    expect(summary.incremental).toBe(true);
+    expect(summary.totalSeriesScanned).toBe(1);
+    expect(summary.catalogShowsCount).toBe(2);
+    // Must NEVER run a full type=series library listing
+    expect(requestedUrls.some((u) => u.includes('type=series'))).toBe(false);
+
+    const loaded = loadCatalog(tempCatalogPath);
+    expect(loaded.shows['111111']?.title).toBe('Unchanged Show');
+    expect(loaded.shows['777888']?.title).toBe('Brand New Anime');
+    expect(loaded.shows['777888']?.seasons['1']?.episodes['2']?.name).toBe('New Episode 2');
+  });
+
   test('getCatalogFilePath returns customPath or default location', () => {
     expect(getCatalogFilePath('/custom/path/catalog.json')).toBe('/custom/path/catalog.json');
     expect(getCatalogFilePath().endsWith('anime-catalog.json')).toBe(true);

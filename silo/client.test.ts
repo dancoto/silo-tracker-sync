@@ -347,4 +347,30 @@ describe('SiloClient', () => {
     expect(result!.seasonNames.get(1)).toBe('Season 1: Arc A');
     expect(requestedUrls.some((u) => u.includes('type=episode'))).toBe(false);
   });
+
+  test('listLibraryItems passes added_after query param when provided', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = mock((urlInput: string | URL) => {
+      const url = urlInput.toString();
+      requestedUrls.push(url);
+      if (url.includes('/api/v2/admin/catalog/capabilities')) {
+        return Promise.resolve(new Response(JSON.stringify({ item_file_paths: false })));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [{ content_id: 'ep-new', type: 'episode', series_id: 'series-1', title: 'New Ep', library_ids: ['3'] }],
+            page: { has_more: false },
+          }),
+        ),
+      );
+    }) as any;
+
+    const since = '2026-12-21T18:00:00.000Z';
+    const items = await client.listLibraryItems('3', 'episode', { addedAfter: since });
+    expect(items).toHaveLength(1);
+    const itemsUrl = requestedUrls.find((u) => u.includes('/api/v2/admin/catalog/items'));
+    expect(itemsUrl).toBeDefined();
+    expect(new URL(itemsUrl!).searchParams.get('added_after')).toBe(since);
+  });
 });

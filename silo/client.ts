@@ -436,6 +436,7 @@ export class SiloClient {
   public async listLibraryItems(
     libraryId: string,
     type: 'movie' | 'series' | 'episode',
+    options?: { addedAfter?: string },
   ): Promise<SiloAdminCatalogItem[]> {
     const cfg = this.getConfig();
     if (!cfg) {
@@ -455,6 +456,9 @@ export class SiloClient {
         url.searchParams.set('library_id', String(libraryId));
         url.searchParams.set('type', type);
         url.searchParams.set('limit', '200');
+        if (options?.addedAfter) {
+          url.searchParams.set('added_after', options.addedAfter);
+        }
         if (withPaths) {
           url.searchParams.set('include_file_paths', 'true');
         }
